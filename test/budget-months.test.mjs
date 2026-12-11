@@ -141,3 +141,27 @@ test("enable, update and disable a recurring bill", () => {
   assert.equal(off.planned, 600, "turning it off keeps the amount it had been planning");
   assert.equal(updateRecurringBill(s, "rent", { amount: 5 }).budget.categories[0].lines[0].planned, 1000);
 });
+
+test("a fresh month carries each line from the newest earlier month that lists it, and marks itself as checked", async () => {
+  const { plannedCarryByLine } = await import("../src/planningLogic.ts");
+  const snap = (month, planned) => ({ month, income: 0, categories: [{ name: "Home", color: "#000", lines: Object.entries(planned).map(([id, amount]) => ({ id, name: id, planned: amount })) }] });
+  const carry = plannedCarryByLine([snap("2026-09", { mortgage: 2000, power: 120 }), snap("2026-11", { power: 150 })], "2026-12");
+  assert.equal(carry.get("mortgage").planned, 2000);
+  assert.equal(carry.get("power").planned, 150);
+});
+
+test("fillMissingPlanOnce puts back lines at 0 that an earlier month planned, once per month", async () => {
+  const { fillMissingPlanOnce, linesMissingPlan } = await import("../src/planningLogic.ts");
+  const line = (id, planned) => ({ id, name: id, planned });
+  const cat = (lines) => [{ name: "Home", color: "#000", lines }];
+  const state = { budget: { month: "2026-12", income: 0, categories: cat([line("mortgage", 0), line("food", 300), line("gym", 0)]) }, budgetHistory: [{ month: "2026-11", income: 0, categories: cat([line("mortgage", 2000), line("food", 280), line("gym", 0)]) }], household: { activity: [] } };
+  assert.deepEqual(linesMissingPlan(state.budget.categories, state.budgetHistory, "2026-12").map((row) => row.id), ["mortgage"]);
+  const first = fillMissingPlanOnce(state, "2026-12");
+  assert.deepEqual(first.names, ["mortgage"]);
+  assert.equal(first.state.budget.categories[0].lines[0].planned, 2000);
+  assert.equal(first.state.budget.categories[0].lines[2].planned, 0, "a line that was 0 before stays 0");
+  assert.equal(first.state.budget.carryChecked["2026-12"], true);
+  first.state.budget.categories[0].lines[0].planned = 0;
+  assert.deepEqual(fillMissingPlanOnce(first.state, "2026-12").names, [], "it runs once per month");
+  assert.deepEqual(fillMissingPlanOnce(state, "2027-01").names, [], "only for the month that is open");
+});

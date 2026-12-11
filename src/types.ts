@@ -150,7 +150,7 @@ export type InboxDraft = {
 };
 export type HouseholdState = {
   household: { name: string; country: string; currency: string; activity?: string[]; members?: Array<{ name: string; email: string; role: string }>; sharedScopes?: string[]; inviteCode?: string };
-  budget: { month: string; income: number; categories: BudgetCategory[]; taxonomyUnified?: boolean; monthPreferenceSet?: boolean; dismissedReminders?: Record<string, string[]> };
+  budget: { month: string; income: number; categories: BudgetCategory[]; taxonomyUnified?: boolean; monthPreferenceSet?: boolean; dismissedReminders?: Record<string, string[]>; carryChecked?: Record<string, boolean> };
   // One frozen snapshot per past month, taken when switching months, since budget.categories became a
   // single taxonomy shared across every month (only line.planned still varies per month) - see
   // "categories/subcategories became a shared taxonomy" in the web app's git history.

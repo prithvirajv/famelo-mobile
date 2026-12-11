@@ -17,7 +17,7 @@ import { globalSearchResults, shouldShowOnboarding, dismissOnboarding, ONBOARDIN
 import type { SearchResult } from "./src/searchLogic";
 import { colors } from "./src/theme";
 import { registerPushToken } from "./src/push";
-import { applyChecklistToggle, formatShortDate, formatMonthLabel, shiftMonthKey, switchBudgetMonth, copyBudgetFromMonth, availablePreviousBudgets, toggleRollover, ensureRecurringBudgetBills, enableRecurringBill, disableRecurringBill, updateRecurringBill, groceryEstimateAmount, recurringBudgetSetAside, mealWeeksForMonth, currentMealWeekNumber, weekDayDatesForWeek } from "./src/planningLogic";
+import { applyChecklistToggle, formatShortDate, formatMonthLabel, shiftMonthKey, switchBudgetMonth, fillMissingPlanOnce, copyBudgetFromMonth, availablePreviousBudgets, toggleRollover, ensureRecurringBudgetBills, enableRecurringBill, disableRecurringBill, updateRecurringBill, groceryEstimateAmount, recurringBudgetSetAside, mealWeeksForMonth, currentMealWeekNumber, weekDayDatesForWeek } from "./src/planningLogic";
 import {
   groupPlanTasksByBucket, defaultPlanAnchorDate,
   dailyTaskOccursOnDate, isDailyTaskDoneOnDate, toggleDailyTaskDoneOnDate,
@@ -3149,6 +3149,11 @@ function applyIncomeAutomation(state: HouseholdState): HouseholdState {
     const switched = switchBudgetMonth(next, month, (lineId, monthKey) => spentByLineInMonth(next.transactions, lineId, monthKey));
     next = { ...switched, household: { ...switched.household, activity: [`Opened ${formatMonthLabel(month)} with last month's plan`, ...(switched.household.activity || [])] } };
   }
+  // Today's month already open but saved without lines an earlier month planned (a mortgage, a utility): put them back, once per month.
+  const filled = fillMissingPlanOnce(next, month);
+  if (filled.names.length) {
+    next = { ...filled.state, household: { ...filled.state.household, activity: [`Planned ${filled.names.length} line${filled.names.length === 1 ? "" : "s"} in ${formatMonthLabel(month)} the same as before (${filled.names.slice(0, 3).join(", ")}${filled.names.length > 3 ? ", …" : ""})`, ...(filled.state.household.activity || [])] } };
+  } else if (filled.state !== next) next = filled.state;
   return next;
 }
 

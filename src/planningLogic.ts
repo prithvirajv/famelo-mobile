@@ -220,6 +220,45 @@ function plannedByLineId(snapshot: BudgetHistoryEntry | undefined): Map<string, 
 
 const roundCents = (value: number) => Math.round(value * 100) / 100;
 
+// What a month's plan should start from, line by line: the newest earlier month that lists the line at all (so a line left out of last month's
+// saved plan still carries from the month before). A line set to 0 on purpose stays 0. Same as web's plannedCarryByLine.
+export function plannedCarryByLine(history: BudgetHistoryEntry[] | undefined, beforeMonth: string): Map<string, { planned: number; month: string }> {
+  const carry = new Map<string, { planned: number; month: string }>();
+  (history || [])
+    .filter((entry) => entry && entry.month < beforeMonth && Array.isArray(entry.categories))
+    .sort((a, b) => b.month.localeCompare(a.month))
+    .forEach((entry) => entry.categories.forEach((category) => (category.lines || []).forEach((line) => {
+      if (!carry.has(line.id)) carry.set(line.id, { planned: Number(line.planned || 0), month: entry.month });
+    })));
+  return carry;
+}
+
+// Lines at 0 this month that an earlier month (within `maxMonthsBack`) planned: the sign a month was opened without copying (a mortgage, a utility).
+export function linesMissingPlan(categories: BudgetCategory[], history: BudgetHistoryEntry[] | undefined, month: string, maxMonthsBack = 6): { id: string; name: string; category: string; planned: number; month: string }[] {
+  const carry = plannedCarryByLine(history, month);
+  const [year, monthNumber] = month.split("-").map(Number);
+  const oldest = new Date(year as number, (monthNumber as number) - 1 - maxMonthsBack, 1);
+  const oldestKey = `${oldest.getFullYear()}-${String(oldest.getMonth() + 1).padStart(2, "0")}`;
+  const rows: { id: string; name: string; category: string; planned: number; month: string }[] = [];
+  categories.forEach((category) => category.lines.forEach((line) => {
+    const earlier = carry.get(line.id);
+    if (!earlier || !(earlier.planned > 0) || earlier.month < oldestKey) return;
+    if (Number(line.planned || 0) > 0 || Number(line.rolloverAmount || 0) > 0) return;
+    rows.push({ id: line.id, name: line.name, category: category.name, planned: earlier.planned, month: earlier.month });
+  }));
+  return rows.sort((a, b) => b.planned - a.planned);
+}
+
+// Once per month, today's month gets back every line at 0 that an earlier month had planned (web does the same in maybeOpenCurrentMonth). A month
+// opened through switchBudgetMonth is already marked, so this only repairs a month that was saved without its plan. `names` lists what was filled.
+export function fillMissingPlanOnce(state: HouseholdState, month: string): { state: HouseholdState; names: string[] } {
+  if (state.budget.month !== month || state.budget.carryChecked?.[month]) return { state, names: [] };
+  const rows = linesMissingPlan(state.budget.categories, state.budgetHistory, month);
+  const byId = new Map(rows.map((row) => [row.id, row.planned]));
+  const categories = rows.length ? state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => (byId.has(line.id) ? { ...line, planned: byId.get(line.id) as number } : line)) })) : state.budget.categories;
+  return { state: { ...state, budget: { ...state.budget, categories, carryChecked: { ...(state.budget.carryChecked || {}), [month]: true } } }, names: rows.map((row) => row.name) };
+}
+
 // Moves the whole budget to another month: the month being left is frozen first. The new month's planned amounts come from its
 // own saved snapshot if it has one, otherwise carry forward from the nearest earlier month (a line missing there starts at 0).
 // Rollover only applies the FIRST time a new month is opened (no snapshot yet and the carry-forward source is the month just
@@ -234,18 +273,20 @@ export function switchBudgetMonth(state: HouseholdState, newMonth: string, spent
   const switched: HouseholdState = { ...remembered, budget: { ...remembered.budget, month: newMonth, monthPreferenceSet: true } };
   const source = existing || availablePreviousBudgets(switched)[0];
   const carried = plannedByLineId(source);
+  // A month opened for the first time starts from the newest earlier month that lists each line, not only the one right before it.
+  const carryByLine = existing ? null : plannedCarryByLine(remembered.budgetHistory, newMonth);
   const isFreshMonth = !existing && source?.month === previousMonth;
   const categories = remembered.budget.categories.map((category) => ({
     ...category,
     lines: category.lines.map((line) => {
-      const carriedPlanned = carried.get(line.id) ?? 0;
+      const carriedPlanned = carryByLine ? (carryByLine.get(line.id)?.planned ?? 0) : (carried.get(line.id) ?? 0);
       if (!isFreshMonth || !line.rolloverEnabled) return { ...line, planned: carriedPlanned, rolloverAmount: 0 };
       const previousPlanned = Number((source?.categories || []).flatMap((item) => item.lines).find((item) => item.id === line.id)?.planned || 0);
       const leftover = Math.max(0, roundCents(previousPlanned - spentInMonth(line.id, previousMonth)));
       return { ...line, planned: carriedPlanned + leftover, rolloverAmount: leftover };
     })
   }));
-  return { ...switched, budget: { ...switched.budget, categories, income: existing ? Number(existing.income || 0) : 0 } };
+  return { ...switched, budget: { ...switched.budget, categories, income: existing ? Number(existing.income || 0) : 0, ...(existing ? {} : { carryChecked: { ...(switched.budget.carryChecked || {}), [newMonth]: true } }) } };
 }
 
 // Replaces the viewed month's planned amounts with another saved month's (lines missing from it keep their current amount).
