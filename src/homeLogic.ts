@@ -154,3 +154,25 @@ export function applyPlanSuggestion(state: HouseholdState, lineId: string, amoun
   const categories = state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => line.id === lineId ? { ...line, planned: amount } : line) }));
   return dismissBudgetReminder({ ...state, budget: { ...state.budget, categories } }, `plan:${lineId}`);
 }
+
+export type EmailReceiptRow = { id: string; merchant: string; date?: string; total?: number | null; itemCount?: number; status?: string; source?: string; createdAt?: string };
+export type EmailReceiptCard = { id: string; merchant: string; detail: string; total: number | null };
+
+// Receipts that arrived by email and were read, newer than what the person last dismissed (the first time: the last 3 days only), with whether a
+// bank charge has been linked to each. Mirrors the web Home "Receipts by email" card. `linkedPayees` maps receipt id -> "Payee on Dec 3".
+export function newEmailReceipts(receipts: EmailReceiptRow[], seenAt: string, linkedPayees: Record<string, string>, nowMs: number = Date.now(), limit = 6): EmailReceiptCard[] {
+  const floor = seenAt || new Date(nowMs - 3 * 86400000).toISOString();
+  return receipts
+    .filter((receipt) => receipt.source === "email" && receipt.status === "read" && String(receipt.createdAt || "") > floor)
+    .slice(0, limit)
+    .map((receipt) => {
+      const count = receipt.itemCount || 0;
+      const linked = linkedPayees[receipt.id];
+      return {
+        id: receipt.id,
+        merchant: receipt.merchant || "Receipt",
+        detail: `${receipt.date ? `${receipt.date} · ` : ""}${count} item${count === 1 ? "" : "s"} · ${linked ? `✓ linked to ${linked}` : "waiting for its charge from the bank"}`,
+        total: receipt.total === null || receipt.total === undefined ? null : Number(receipt.total)
+      };
+    });
+}

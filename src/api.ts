@@ -123,6 +123,7 @@ export const api = {
   stockQuote: (symbol: string) => request<{ symbol: string; price: number }>(`/api/stock-quote?symbol=${encodeURIComponent(symbol)}`),
   assistantPlan: (requestText: string, context: unknown, facts = "") => request<{ say: string; answer?: string; clarify: string; actions: AssistantAction[] }>("/api/assistant/plan", { method: "POST", body: JSON.stringify({ request: requestText, context, facts }) }),
   homeBriefing: (context: string) => request<{ briefing: { headline: string; points: string[]; tip: string } }>("/api/home/briefing", { method: "POST", body: JSON.stringify({ context }) }),
+  receiptsList: () => request<{ receipts: Array<{ id: string; merchant: string; date?: string; total?: number | null; itemCount?: number; status?: string; source?: string; createdAt?: string }> }>("/api/receipts"),
   receiptsWithItems: () => request<{ receipts: Array<{ id: string; merchant: string; date?: string; createdAt?: string; items?: Array<{ name: string; product?: string; qty: number; unit: string; amount: number; discount?: number; returned?: boolean }> }> }>("/api/receipts?items=1"),
   journalReflection: (context: string) => request<{ message: string }>("/api/journal/reflection", { method: "POST", body: JSON.stringify({ context }) }),
   // Profile and household sharing (web's Profile and Sharing pages).

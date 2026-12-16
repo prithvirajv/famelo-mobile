@@ -92,3 +92,10 @@ export function comparePlannedToActual({ plannedStartTime, plannedDurationMinute
     : null;
   return { startDeltaMinutes, durationDeltaMinutes };
 }
+
+// One day's list as plain text for Copy / Share, in the same shape as the web Plan's Copy ("[ ] 08:00 Walk the dog").
+export function planDayText(label: string, tasks: PlanTask[], dateKey: string): string {
+  const timed = tasks.filter((task) => task.startTime).sort((a, b) => (timeToMinutes(a.startTime) ?? 0) - (timeToMinutes(b.startTime) ?? 0));
+  const untimed = tasks.filter((task) => !task.startTime);
+  return [label, ...[...timed, ...untimed].map((task) => `${isDailyTaskDoneOnDate(task, dateKey) ? "[x]" : "[ ]"} ${task.startTime ? `${task.startTime} ` : ""}${task.title}`)].join("\n");
+}

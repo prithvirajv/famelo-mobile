@@ -19,7 +19,7 @@ import { colors } from "./src/theme";
 import { registerPushToken } from "./src/push";
 import { applyChecklistToggle, formatShortDate, formatMonthLabel, shiftMonthKey, switchBudgetMonth, fillMissingPlanOnce, copyBudgetFromMonth, availablePreviousBudgets, toggleRollover, ensureRecurringBudgetBills, enableRecurringBill, disableRecurringBill, updateRecurringBill, groceryEstimateAmount, recurringBudgetSetAside, mealWeeksForMonth, currentMealWeekNumber, weekDayDatesForWeek } from "./src/planningLogic";
 import {
-  groupPlanTasksByBucket, defaultPlanAnchorDate,
+  groupPlanTasksByBucket, defaultPlanAnchorDate, planDayText,
   dailyTaskOccursOnDate, isDailyTaskDoneOnDate, toggleDailyTaskDoneOnDate,
   timeToMinutes, minutesToTime, snapMinutes, comparePlannedToActual
 } from "./src/planLogic";
@@ -46,8 +46,8 @@ import type { CostEntryMode, HoldingField } from "./src/wealthLogic";
 import { ensurePaycheckOccurrencesGenerated, budgetIncomeFromPaychecks, paycheckIncomeForMonth, validatePaycheckPatch, updatePaycheck, setOccurrenceDate, assignBillToPaycheck, removeAssignedLine, paycheckAssignedAmount, paycheckMonthlyIncome, paycheckActiveInMonth } from "./src/paychecksLogic";
 import { HELP_GUIDES } from "./src/helpContent";
 import { ACCESS_ROLES, ALL_SCOPES, toggleScope, setShareEverything, allScopesShared, sharedScopesOf, recordInvitation, recordRevoked, recordAccessLevel, emailOutcomeMessage, validateNewPassword, isDemoAccount } from "./src/sharingLogic";
-import { JOURNAL_MOODS, JOURNAL_MOOD_EMOJI, JOURNAL_MOOD_COLOR, JOURNAL_MAX_PHOTOS, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext, toggleStar, entriesOnThisDay } from "./src/journalLogic";
-import { homeNoteReminders, homeRecentActivity, billAndGoalReminders, dismissBudgetReminder, homeBriefingFacts, budgetPlanSuggestions, applyPlanSuggestion } from "./src/homeLogic";
+import { JOURNAL_PROMPTS, promptIndexForDay, anotherPromptIndex, wordCountText, entryToPlainText, JOURNAL_MOODS, JOURNAL_MOOD_EMOJI, JOURNAL_MOOD_COLOR, JOURNAL_MAX_PHOTOS, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext, toggleStar, entriesOnThisDay } from "./src/journalLogic";
+import { newEmailReceipts, homeNoteReminders, homeRecentActivity, billAndGoalReminders, dismissBudgetReminder, homeBriefingFacts, budgetPlanSuggestions, applyPlanSuggestion } from "./src/homeLogic";
 import { applyDetectedSalaries, keepDetectedSalary, undoDetectedSalary, detectedSalaryNotices, salaryRecurrenceLabel } from "./src/salaryLogic";
 import type { HomeBriefing } from "./src/homeLogic";
 import { householdSizeInfo, linkedStatusText, linkNeedsAutoSync, selectNewLinkedTransactions, rememberLinkedImportedIds, knownLinkedIds, reconcileMappedBalances, mergeBrokeragePositions, applyBalanceToHoldingsGroup, matchDebtToBankBalance, simplefinSummary, newAccountsNotice, isNewRemoteAccount, waitingBanner, historyImportFits, isRealDateKey, historyGapDialogText, historyGapMonths, addHistoryGapNotices, updateAccountsSyncedFrom, markAccountsSynced, bankSyncFacts, bankSyncProblems } from "./src/linkedAccountsLogic";
@@ -862,6 +862,19 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   // What needs attention about the bank sync (a bank that needs signing in again, a run that did not finish, data that is days old).
   const [syncProblems, setSyncProblems] = useState<Array<{ title: string; detail: string }>>([]);
   const [syncOk, setSyncOk] = useState("");
+  // Receipts that arrived by email since the last "Got it" (kept on this device); the list is fetched once when Home opens.
+  const emailSeenKey = "familyloop-email-receipts-seen";
+  const [emailReceipts, setEmailReceipts] = useState<Array<{ id: string; merchant: string; date?: string; total?: number | null; itemCount?: number; status?: string; source?: string; createdAt?: string }>>([]);
+  const [emailSeenAt, setEmailSeenAt] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    void AsyncStorage.getItem(emailSeenKey).then((value) => { if (live) setEmailSeenAt(value || ""); }).catch(() => { if (live) setEmailSeenAt(""); });
+    api.receiptsList().then((result) => { if (live) setEmailReceipts(result.receipts || []); }).catch(() => undefined);
+    return () => { live = false; };
+  }, []);
+  const linkedPayees: Record<string, string> = {};
+  state.transactions.forEach((transaction) => ((transaction as unknown as { receiptIds?: string[] }).receiptIds || []).forEach((id) => { linkedPayees[id] = `${transaction.payee} on ${transaction.date}`; }));
+  const freshEmailReceipts = emailSeenAt === null ? [] : newEmailReceipts(emailReceipts, emailSeenAt, linkedPayees);
   // Deposits already in the ledger that clearly repay one charge, months with nothing recorded on an account that is in use, and how full the saved data is.
   const found = useMemo(() => foundRepayments(state.transactions, today) as Array<{ charge: HouseholdState["transactions"][number]; rows: HouseholdState["transactions"]; total: number; share: number }>, [state.transactions, today]);
   const gaps = useMemo(() => statementGaps({ accounts: state.accounts, transactions: state.transactions, drafts: state.transactionInboxDrafts, notices: state.historyGapNotices, ignored: (state as { statementGapIgnored?: string[] }).statementGapIgnored, today }) as Array<{ accountId: string; accountName: string; months: string[] }>, [state.accounts, state.transactions, state.transactionInboxDrafts, state.historyGapNotices, today]);
@@ -953,6 +966,17 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
       </View>)}
     </Card> : null}
     {syncOk ? <Text style={styles.muted}>✓ {syncOk}</Text> : null}
+    {freshEmailReceipts.length ? <Card>
+      <Text style={styles.cardTitle}>✉️ {freshEmailReceipts.length === 1 ? "A receipt arrived by email" : `${freshEmailReceipts.length} receipts arrived by email`}</Text>
+      <Text style={styles.muted}>The items are read in the web app, under Transactions.</Text>
+      {freshEmailReceipts.map((receipt) => <View key={receipt.id} style={styles.row}>
+        <View style={styles.rowCopy}><Text style={styles.rowTitle}>{receipt.merchant}</Text><Text style={styles.rowDetail}>{receipt.detail}</Text></View>
+        {receipt.total !== null ? <Text style={styles.rowTitle}>{money(receipt.total, currency)}</Text> : null}
+      </View>)}
+      <View style={styles.actionRow}>
+        <Pressable style={styles.secondarySmall} onPress={() => { const now = new Date().toISOString(); setEmailSeenAt(now); void AsyncStorage.setItem(emailSeenKey, now).catch(() => undefined); }}><Text style={styles.secondaryButtonText}>Got it</Text></Pressable>
+      </View>
+    </Card> : null}
     {size.level !== "ok" ? <Card>
       <Text style={[styles.cardTitle, { color: colors.coral }]}>Your household data is {size.level === "full" ? "nearly full" : "getting full"}</Text>
       <Text style={styles.muted}>It uses {size.label} ({size.pct}%). When it is full, new bank transactions cannot be added. Biggest: {(householdSizeBreakdown(state) as Array<{ label: string; pct: number }>).slice(0, 3).map((entry) => `${entry.label} ${entry.pct}%`).join(", ")}. Clean up old transactions in Bank stream, or remove rows and attachments you no longer need.</Text>
@@ -2279,6 +2303,7 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
   const [starredOnly, setStarredOnly] = useState(false);
   const [reflection, setReflection] = useState<{ text: string; isError: boolean } | null>(null);
   const [reflecting, setReflecting] = useState(false);
+  const [promptIndex, setPromptIndex] = useState<number | null>(null); // null: no prompt shown
   const allEntries = sortedEntries(privateData.journal.entries);
   const visibleEntries = filterEntries(allEntries, query, tagFilter, starredOnly);
   const onThisDay = entriesOnThisDay(allEntries, localDateKey());
@@ -2344,6 +2369,7 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
     <Text style={styles.label}>Mood</Text>
     {moodChips(value.mood, (mood) => set({ ...value, mood }))}
     <TextInput style={[styles.input, styles.multilineInput]} value={value.body} onChangeText={(body) => set({ ...value, body })} placeholder="What happened today? How are you feeling?" multiline />
+    <Text style={styles.muted}>{wordCountText(value.body)}</Text>
     <Text style={styles.label}>🙏 Grateful for</Text>
     <TextInput style={styles.input} value={value.gratitude} onChangeText={(gratitude) => set({ ...value, gratitude })} placeholder="One thing you're grateful for today" />
     <Text style={styles.label}>Tags</Text>
@@ -2354,6 +2380,16 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
     <Text style={styles.muted}>Private to you — never shared with other household members.</Text>
     <Card>
       <Text style={styles.cardTitle}>New entry</Text>
+      {promptIndex === null
+        ? <Pressable style={styles.secondarySmall} onPress={() => setPromptIndex(promptIndexForDay())}><Text style={styles.secondaryButtonText}>💡 Need an idea?</Text></Pressable>
+        : <View style={{ marginBottom: 8 }}>
+            <Text style={styles.noteBody}>{JOURNAL_PROMPTS[promptIndex]}</Text>
+            <View style={styles.actionRow}>
+              <Pressable style={styles.secondarySmall} onPress={() => { setDraft({ ...draft, body: `${JOURNAL_PROMPTS[promptIndex]}\n\n${draft.body}`.trimEnd() + "\n" }); setPromptIndex(null); }}><Text style={styles.secondaryButtonText}>Use it</Text></Pressable>
+              <Pressable style={styles.secondarySmall} onPress={() => setPromptIndex(anotherPromptIndex(promptIndex))}><Text style={styles.secondaryButtonText}>Another</Text></Pressable>
+              <Pressable style={styles.secondarySmall} onPress={() => setPromptIndex(null)}><Text style={styles.secondaryButtonText}>Hide</Text></Pressable>
+            </View>
+          </View>}
       {fields(draft, setDraft)}
       <Pressable style={styles.secondarySmall} disabled={reflecting} onPress={() => void getReflection()}><Text style={styles.secondaryButtonText}>{reflecting ? "Thinking..." : "✨ Get a gentle reflection"}</Text></Pressable>
       {reflection ? <View style={{ marginTop: 8 }}>
@@ -2406,6 +2442,7 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
         <View style={styles.noteHeader}>
           <Text style={styles.noteTitle}>{entry.title || "Untitled entry"}</Text>
           <Pressable accessibilityLabel={entry.starred ? "Remove the star" : "Star this entry"} hitSlop={8} onPress={() => void onSave({ entries: toggleStar(privateData.journal.entries, entry.id) })}><Ionicons name={entry.starred ? "star" : "star-outline"} size={19} color={entry.starred ? "#f59e0b" : colors.muted} /></Pressable>
+          <Pressable accessibilityLabel="Share this entry" hitSlop={8} onPress={() => void Share.share({ message: entryToPlainText(entry) })}><Ionicons name="share-outline" size={18} color={colors.text} /></Pressable>
           <Pressable accessibilityLabel="Edit entry" hitSlop={8} onPress={() => startEdit(entry)}><Ionicons name="create-outline" size={18} color={colors.text} /></Pressable>
           <Pressable accessibilityLabel="Delete entry" hitSlop={8} onPress={() => confirmDelete(entry)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
         </View>
@@ -2620,6 +2657,7 @@ function Plan({ privateData, onSave, sinkingFundNames }: { privateData: PrivateD
       </View>}
       <Pressable style={styles.primaryButton} onPress={() => void addTask()}><Text style={styles.primaryButtonText}>Add task</Text></Pressable>
     </Card>
+    {bucket === "daily" && tasks.length ? <Pressable style={styles.secondarySmall} accessibilityLabel="Share this day's list" onPress={() => void Share.share({ message: planDayText(new Date(`${selectedDate}T00:00:00`).toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" }), tasks, selectedDate) })}><Text style={styles.secondaryButtonText}>Share this day's list</Text></Pressable> : null}
     <Card>{tasks.length ? tasks.map((task) => {
       const done = bucket === "daily" ? isDailyTaskDoneOnDate(task, selectedDate) : Boolean(task.done);
       return <View key={task.id} style={styles.planTaskBlock}>

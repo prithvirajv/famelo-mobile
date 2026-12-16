@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { homeNoteReminders, homeRecentActivity, billAndGoalReminders, dismissBudgetReminder } from "../src/homeLogic.ts";
+import { newEmailReceipts, homeNoteReminders, homeRecentActivity, billAndGoalReminders, dismissBudgetReminder } from "../src/homeLogic.ts";
 import { isRelevantToViewer, isChoreOccurrencePendingFor, isReminderPendingFor, nextPendingChoreOccurrence, toggleReminderCompletion, homeActionItems, homeWeekStrip } from "../src/calendarLogic.ts";
 
 const me = "me@example.com"; const other = "other@example.com";
@@ -111,4 +111,18 @@ test("bill and goal reminders show what is left, skip dismissed ones, and dismis
   assert.equal(dismissBudgetReminder(dismissed, "bill:l1"), dismissed);
   assert.deepEqual(state.budget.dismissedReminders["2026-07"], ["bill:l2"]);
   assert.deepEqual(billAndGoalReminders(dismissed, (id) => spent[id] || 0).map((r) => r.id), ["goal:Trip"]);
+});
+
+test("newEmailReceipts: only read email receipts newer than the last dismissal; the first time only the last 3 days; says whether a charge is linked", () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  const row = (id, extra = {}) => ({ id, merchant: id, date: "2026-12-15", total: 10, itemCount: 2, status: "read", source: "email", createdAt: "2026-12-15T10:00:00Z", ...extra });
+  const receipts = [row("fresh"), row("photo", { source: "photo" }), row("unread", { status: "pending" }), row("old", { createdAt: "2026-12-01T10:00:00Z" }), row("one", { itemCount: 1, total: null })];
+  const first = newEmailReceipts(receipts, "", { fresh: "Costco on Dec 15" }, now);
+  assert.deepEqual(first.map((card) => card.id), ["fresh", "one"]);
+  assert.equal(first[0].detail, "2026-12-15 · 2 items · ✓ linked to Costco on Dec 15");
+  assert.equal(first[1].detail, "2026-12-15 · 1 item · waiting for its charge from the bank");
+  assert.equal(first[1].total, null);
+  assert.deepEqual(newEmailReceipts(receipts, "2026-12-15T10:00:00Z", {}, now), [], "dismissed: nothing newer");
+  assert.deepEqual(newEmailReceipts(receipts, "2026-11-01T00:00:00Z", {}, now).map((card) => card.id), ["fresh", "old", "one"], "after an older dismissal the older ones show");
+  assert.equal(newEmailReceipts(Array.from({ length: 9 }, (_, index) => row(`r${index}`)), "", {}, now).length, 6, "at most 6");
 });

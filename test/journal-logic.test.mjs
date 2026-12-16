@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  JOURNAL_PROMPTS, promptIndexForDay, anotherPromptIndex, wordCountText, entryToPlainText,
   parseTags, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext, toggleStar, entriesOnThisDay
 } from "../src/journalLogic.ts";
 
@@ -100,4 +101,20 @@ test("on this day: earlier years only, same month and day, nearest year first", 
   const mk = (id, entryDate) => ({ id, entryDate, title: id, body: "", mood: "", tags: [], photos: [], createdAt: "", updatedAt: "" });
   const hits = entriesOnThisDay([mk("now", "2026-12-16"), mk("y1", "2025-12-16"), mk("y3", "2023-12-16"), mk("other", "2025-12-15")], "2026-12-16");
   assert.deepEqual(hits.map((hit) => [hit.entry.id, hit.yearsAgo]), [["y1", 1], ["y3", 3]]);
+});
+
+test("prompts: steady for the day, another one on request, never the same twice in a row", () => {
+  assert.equal(JOURNAL_PROMPTS.length, 20);
+  assert.equal(promptIndexForDay(new Date("2026-12-16T12:00:00Z")), promptIndexForDay(new Date("2026-12-16T01:00:00Z")));
+  for (const random of [0, 0.3, 0.99]) for (let current = 0; current < 20; current++) assert.notEqual(anotherPromptIndex(current, random), current);
+  assert.ok(anotherPromptIndex(19, 0.99) >= 0 && anotherPromptIndex(19, 0.99) < 20);
+});
+
+test("word count and one entry as plain text", () => {
+  assert.equal(wordCountText(""), "0 words");
+  assert.equal(wordCountText("one"), "1 word");
+  assert.equal(wordCountText("  two   words\nhere "), "3 words");
+  assert.equal(entryToPlainText(entry({ title: "Concert", mood: "Happy", gratitude: "Family", tags: ["kids", "school"], body: "Both kids performed.", starred: true })),
+    "2026-07-10 — Concert ★\nMood: Happy\nGrateful for: Family\nTags: #kids #school\n\nBoth kids performed.");
+  assert.equal(entryToPlainText(entry({ title: "", mood: "", body: "Just text" })), "2026-07-10\n\nJust text");
 });

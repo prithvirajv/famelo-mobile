@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  groupPlanTasksByBucket, defaultPlanAnchorDate,
+  groupPlanTasksByBucket, defaultPlanAnchorDate, planDayText,
   dailyTaskOccursOnDate, isDailyTaskDoneOnDate, toggleDailyTaskDoneOnDate,
   timeToMinutes, minutesToTime, snapMinutes, comparePlannedToActual
 } from "../src/planLogic.ts";
@@ -96,4 +96,10 @@ test("comparePlannedToActual returns null deltas when there isn't enough data", 
     comparePlannedToActual({ plannedStartTime: "09:00", plannedDurationMinutes: 30, actualStartTime: undefined, actualEndTime: undefined }),
     { startDeltaMinutes: null, durationDeltaMinutes: null }
   );
+});
+
+test("planDayText: timed tasks first in time order, then untimed; done ones are ticked", () => {
+  const task = (id, title, extra = {}) => ({ id, title, bucket: "daily", anchorDate: "2026-12-16", recurrence: "none", completedDates: [], subtasks: [], ...extra });
+  const text = planDayText("Wednesday, December 16", [task("a", "Call the school"), task("b", "Dentist", { startTime: "14:00" }), task("c", "Walk the dog", { startTime: "07:30", completedDates: ["2026-12-16"] })], "2026-12-16");
+  assert.equal(text, "Wednesday, December 16\n[x] 07:30 Walk the dog\n[ ] 14:00 Dentist\n[ ] Call the school");
 });

@@ -123,3 +123,39 @@ export function entriesOnThisDay(entries: JournalEntry[], todayKey: string): Arr
     .map((entry) => ({ entry, yearsAgo: year - Number(entry.entryDate.slice(0, 4)) }))
     .sort((a, b) => a.yearsAgo - b.yearsAgo);
 }
+
+// The same writing prompts as the web Journal ("Need an idea?"), one chosen by the day so it is steady until asked for another.
+export const JOURNAL_PROMPTS = [
+  "What was the best part of today?", "What made you smile today?", "What is one thing you handled better than you expected?",
+  "Who did you talk to today, and how did it go?", "What are you looking forward to this week?", "What is weighing on you right now?",
+  "What did you learn today?", "Describe a small moment you want to remember.", "What would make tomorrow a good day?",
+  "What are you proud of this week?", "What do you need more of right now? Less of?", "Who are you grateful for, and why?",
+  "What did you eat, see or hear today that stood out?", "What is something you keep putting off, and what is the first small step?",
+  "How did you take care of yourself today?", "What was hard today, and what helped?", "What would you tell yourself a year ago?",
+  "What is a place you would love to be right now?", "What did the kids say or do today that you want to keep?", "If today had a title, what would it be?"
+];
+
+export function promptIndexForDay(now: Date = new Date()): number {
+  return Math.floor(now.getTime() / 86400000) % JOURNAL_PROMPTS.length;
+}
+
+// A different prompt from the current one; `random` is 0..1 so tests can pin it.
+export function anotherPromptIndex(current: number, random: number = Math.random()): number {
+  const step = 1 + Math.floor(random * (JOURNAL_PROMPTS.length - 1));
+  return (current + step) % JOURNAL_PROMPTS.length;
+}
+
+export function wordCountText(text: string): string {
+  const words = String(text || "").trim().split(/\s+/).filter(Boolean).length;
+  return `${words} word${words === 1 ? "" : "s"}`;
+}
+
+// One entry as plain text for Copy / Share (title and date first, then mood, gratitude, tags and the body).
+export function entryToPlainText(entry: JournalEntry): string {
+  const lines = [`${entry.entryDate}${entry.title ? ` — ${entry.title}` : ""}${entry.starred ? " ★" : ""}`];
+  if (entry.mood) lines.push(`Mood: ${entry.mood}`);
+  if (entry.gratitude) lines.push(`Grateful for: ${entry.gratitude}`);
+  if (entry.tags?.length) lines.push(`Tags: ${entry.tags.map((tag) => `#${tag}`).join(" ")}`);
+  lines.push("", entry.body || "");
+  return lines.join("\n").trim();
+}
