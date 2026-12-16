@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  parseTags, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext
+  parseTags, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext, toggleStar, entriesOnThisDay
 } from "../src/journalLogic.ts";
 
 const entry = (overrides = {}) => ({ id: "e1", entryDate: "2026-07-10", title: "T", body: "B", mood: "Happy", tags: [], photos: [], createdAt: "2026-07-10T10:00:00.000Z", updatedAt: "2026-07-10T10:00:00.000Z", ...overrides });
@@ -83,4 +83,21 @@ test("the reflection context covers only the viewer's own day and never includes
   assert.equal(context, "Completed chores today: Dishes. Completed reminders today: Call mom. Wished today: Sam's birthday. Notes worked on today: Plan trip, an untitled note.");
   assert.ok(!context.includes("SECRET"));
   assert.equal(todaysJournalContext({ calendar: { chores: [], events: [] }, notes: { entries: [] } }, me, "2026-07-10"), "");
+});
+
+test("stars: toggling flips one entry, the starred filter keeps only those, and an edit keeps the star", () => {
+  const list = [{ id: "a", entryDate: "2026-12-01", title: "A", body: "", mood: "", tags: [], photos: [], createdAt: "", updatedAt: "" }, { id: "b", entryDate: "2026-12-02", title: "B", body: "", mood: "", tags: [], photos: [], createdAt: "", updatedAt: "" }];
+  const starred = toggleStar(list, "b");
+  assert.deepEqual(starred.map((item) => Boolean(item.starred)), [false, true]);
+  assert.deepEqual(filterEntries(starred, "", "", true).map((item) => item.id), ["b"]);
+  assert.equal(filterEntries(starred, "", "").length, 2);
+  assert.equal(toggleStar(starred, "b")[1].starred, false);
+  const edited = updateEntry(starred, "b", { entryDate: "2026-12-02", title: "B2", body: "x", mood: "", gratitude: "", tags: "" });
+  assert.equal(edited[1].starred, true);
+});
+
+test("on this day: earlier years only, same month and day, nearest year first", () => {
+  const mk = (id, entryDate) => ({ id, entryDate, title: id, body: "", mood: "", tags: [], photos: [], createdAt: "", updatedAt: "" });
+  const hits = entriesOnThisDay([mk("now", "2026-12-16"), mk("y1", "2025-12-16"), mk("y3", "2023-12-16"), mk("other", "2025-12-15")], "2026-12-16");
+  assert.deepEqual(hits.map((hit) => [hit.entry.id, hit.yearsAgo]), [["y1", 1], ["y3", 3]]);
 });

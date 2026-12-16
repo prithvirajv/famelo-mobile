@@ -75,10 +75,11 @@ export function allTags(entries: JournalEntry[]): string[] {
   return [...new Set(entries.flatMap((entry) => entry.tags || []))].sort();
 }
 
-export function filterEntries(entries: JournalEntry[], query: string, tag: string): JournalEntry[] {
+export function filterEntries(entries: JournalEntry[], query: string, tag: string, starredOnly = false): JournalEntry[] {
   const needle = query.trim().toLowerCase();
   return entries.filter((entry) => {
     if (tag && !(entry.tags || []).includes(tag)) return false;
+    if (starredOnly && !entry.starred) return false;
     if (!needle) return true;
     return `${entry.title || ""} ${entry.body || ""} ${(entry.tags || []).join(" ")}`.toLowerCase().includes(needle);
   });
@@ -107,4 +108,18 @@ export function todaysJournalContext(state: HouseholdState, viewerKey: string, t
   const notes = (state.notes?.entries || []).filter((note) => !note.trashed && (note.updatedAt || "").slice(0, 10) === todayKey).map((note) => note.title || "an untitled note");
   if (notes.length) lines.push(`Notes worked on today: ${notes.join(", ")}.`);
   return lines.join(" ");
+}
+
+// Star or un-star one entry (web stores the same `starred` flag, so a star shows on both).
+export function toggleStar(entries: JournalEntry[], entryId: string): JournalEntry[] {
+  return entries.map((entry) => entry.id === entryId ? { ...entry, starred: !entry.starred } : entry);
+}
+
+// What was written on today's month and day in earlier years, newest first, with how many years ago.
+export function entriesOnThisDay(entries: JournalEntry[], todayKey: string): Array<{ entry: JournalEntry; yearsAgo: number }> {
+  const year = Number(todayKey.slice(0, 4));
+  return entries
+    .filter((entry) => (entry.entryDate || "").slice(5) === todayKey.slice(5) && Number((entry.entryDate || "").slice(0, 4)) < year)
+    .map((entry) => ({ entry, yearsAgo: year - Number(entry.entryDate.slice(0, 4)) }))
+    .sort((a, b) => a.yearsAgo - b.yearsAgo);
 }

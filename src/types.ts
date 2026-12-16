@@ -196,7 +196,7 @@ export type RemovalRule = { id: string; keys: string[]; direction: "in" | "out";
 export type JournalPhoto = { id: string; dataUrl: string; createdAt: string };
 export type JournalEntry = {
   id: string; entryDate: string; title: string; body: string; mood: string; tags: string[];
-  photos: JournalPhoto[]; createdAt: string; updatedAt: string; gratitude?: string;
+  photos: JournalPhoto[]; createdAt: string; updatedAt: string; gratitude?: string; starred?: boolean;
 };
 export type PlanBucket = "daily" | "weekly" | "monthly";
 export type PlanRecurrence = "none" | "daily" | "weekdays" | "weekly" | "monthly";

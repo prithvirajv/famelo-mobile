@@ -46,7 +46,7 @@ import type { CostEntryMode, HoldingField } from "./src/wealthLogic";
 import { ensurePaycheckOccurrencesGenerated, budgetIncomeFromPaychecks, paycheckIncomeForMonth, validatePaycheckPatch, updatePaycheck, setOccurrenceDate, assignBillToPaycheck, removeAssignedLine, paycheckAssignedAmount, paycheckMonthlyIncome, paycheckActiveInMonth } from "./src/paychecksLogic";
 import { HELP_GUIDES } from "./src/helpContent";
 import { ACCESS_ROLES, ALL_SCOPES, toggleScope, setShareEverything, allScopesShared, sharedScopesOf, recordInvitation, recordRevoked, recordAccessLevel, emailOutcomeMessage, validateNewPassword, isDemoAccount } from "./src/sharingLogic";
-import { JOURNAL_MOODS, JOURNAL_MOOD_EMOJI, JOURNAL_MOOD_COLOR, JOURNAL_MAX_PHOTOS, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext } from "./src/journalLogic";
+import { JOURNAL_MOODS, JOURNAL_MOOD_EMOJI, JOURNAL_MOOD_COLOR, JOURNAL_MAX_PHOTOS, validateEntryInput, createEntry, updateEntry, removePhoto, sortedEntries, writingStreak, entriesInYear, allTags, filterEntries, moodTrend, todaysJournalContext, toggleStar, entriesOnThisDay } from "./src/journalLogic";
 import { homeNoteReminders, homeRecentActivity, billAndGoalReminders, dismissBudgetReminder, homeBriefingFacts, budgetPlanSuggestions, applyPlanSuggestion } from "./src/homeLogic";
 import { applyDetectedSalaries, keepDetectedSalary, undoDetectedSalary, detectedSalaryNotices, salaryRecurrenceLabel } from "./src/salaryLogic";
 import type { HomeBriefing } from "./src/homeLogic";
@@ -2271,10 +2271,12 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
   const [editDraft, setEditDraft] = useState(blankDraft);
   const [query, setQuery] = useState("");
   const [tagFilter, setTagFilter] = useState("");
+  const [starredOnly, setStarredOnly] = useState(false);
   const [reflection, setReflection] = useState<{ text: string; isError: boolean } | null>(null);
   const [reflecting, setReflecting] = useState(false);
   const allEntries = sortedEntries(privateData.journal.entries);
-  const visibleEntries = filterEntries(allEntries, query, tagFilter);
+  const visibleEntries = filterEntries(allEntries, query, tagFilter, starredOnly);
+  const onThisDay = entriesOnThisDay(allEntries, localDateKey());
   const tags = allTags(allEntries);
   const today = localDateKey();
   const groups = visibleEntries.reduce<Array<{ monthKey: string; items: JournalEntry[] }>>((acc, entry) => {
@@ -2363,6 +2365,10 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
         <Metric label="Day streak" value={String(writingStreak(allEntries))} />
         <Metric label="Entries this year" value={String(entriesInYear(allEntries, Number(today.slice(0, 4))))} accent={colors.blue} />
       </View>
+      {onThisDay.length ? <Card>
+        <Text style={styles.cardTitle}>On this day</Text>
+        {onThisDay.map(({ entry, yearsAgo }) => <Text key={entry.id} style={styles.noteBody}><Text style={{ fontWeight: "800", color: colors.green }}>{yearsAgo} year{yearsAgo === 1 ? "" : "s"} ago · </Text>{entry.title || entry.body.slice(0, 60) || "Untitled entry"}</Text>)}
+      </Card> : null}
       <Card>
         <Text style={styles.cardTitle}>How you've felt lately</Text>
         <View style={{ flexDirection: "row", alignItems: "flex-end", height: 60, gap: 4 }}>
@@ -2371,6 +2377,9 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
       </Card>
       <Card>
         <TextInput style={styles.input} value={query} onChangeText={setQuery} placeholder="Search title, body, tags..." autoCapitalize="none" autoCorrect={false} />
+        <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
+          <Pressable style={[styles.choice, starredOnly && styles.choiceActive]} onPress={() => setStarredOnly(!starredOnly)}><Text style={[styles.choiceText, starredOnly && styles.choiceTextActive]}>★ Starred</Text></Pressable>
+        </ScrollView>
         {tags.length ? <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>
           {["", ...tags].map((tag) => <Pressable key={tag || "all"} style={[styles.choice, tagFilter === tag && styles.choiceActive]} onPress={() => setTagFilter(tag)}><Text style={[styles.choiceText, tagFilter === tag && styles.choiceTextActive]}>{tag ? `#${tag}` : "All"}</Text></Pressable>)}
         </ScrollView> : null}
@@ -2391,6 +2400,7 @@ function Journal({ privateData, state, viewerEmail, onSave }: { privateData: Pri
       </Card> : <Card key={entry.id}>
         <View style={styles.noteHeader}>
           <Text style={styles.noteTitle}>{entry.title || "Untitled entry"}</Text>
+          <Pressable accessibilityLabel={entry.starred ? "Remove the star" : "Star this entry"} hitSlop={8} onPress={() => void onSave({ entries: toggleStar(privateData.journal.entries, entry.id) })}><Ionicons name={entry.starred ? "star" : "star-outline"} size={19} color={entry.starred ? "#f59e0b" : colors.muted} /></Pressable>
           <Pressable accessibilityLabel="Edit entry" hitSlop={8} onPress={() => startEdit(entry)}><Ionicons name="create-outline" size={18} color={colors.text} /></Pressable>
           <Pressable accessibilityLabel="Delete entry" hitSlop={8} onPress={() => confirmDelete(entry)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
         </View>
