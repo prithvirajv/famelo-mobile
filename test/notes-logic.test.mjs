@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { visibleNotes, allLabels, toggleLabel, setNoteReminder, setNoteBill, trashNote, restoreNote, purgeExpiredTrash, duplicateNote, editChecklistText, deleteChecklistItem, toggleIndent, moveChecklistItem, bucketChecklistItems } from "../src/notesLogic.ts";
+import { toggleBuyingList, untickAll, hasTickedItems, noteToPlainText, visibleNotes, allLabels, toggleLabel, setNoteReminder, setNoteBill, trashNote, restoreNote, purgeExpiredTrash, duplicateNote, editChecklistText, deleteChecklistItem, toggleIndent, moveChecklistItem, bucketChecklistItems } from "../src/notesLogic.ts";
 
 const note = (id, overrides = {}) => ({ id, title: id, body: "", checklist: [], pinned: false, archived: false, trashed: false, color: "#ffffff", createdAt: "2026-07-01T00:00:00.000Z", ...overrides });
 const item = (id, overrides = {}) => ({ id, text: id, done: false, ...overrides });
@@ -119,4 +119,26 @@ test("bucketChecklistItems keeps a sub-item with its parent until the whole grou
   const { open, completed } = bucketChecklistItems(list);
   assert.deepEqual(open.map((i) => i.id), ["p", "kid"]);
   assert.deepEqual(completed.map((i) => i.id), ["solo", "p2", "kid2"]);
+});
+
+test("buying list: the toggle flips only buyingList, a copy keeps it, and untick-all clears every tick but changes nothing else", () => {
+  const base = note("shop", { title: "Costco", showChecklist: true, checklist: [item("a", { done: true }), item("b"), item("c", { done: true, parentId: "a" })] });
+  const on = toggleBuyingList(base);
+  assert.equal(on.buyingList, true);
+  assert.equal(toggleBuyingList(on).buyingList, false);
+  assert.equal(on.title, "Costco");
+  assert.equal(duplicateNote(on, (prefix) => `${prefix}-x`).buyingList, true, "a copy of a buying list is still a buying list");
+  assert.equal(hasTickedItems(base), true);
+  const fresh = untickAll(on);
+  assert.deepEqual(fresh.checklist.map((entry) => entry.done), [false, false, false]);
+  assert.equal(fresh.buyingList, true);
+  assert.equal(hasTickedItems(fresh), false);
+  assert.equal(untickAll(fresh).checklist[1], fresh.checklist[1], "items that were not ticked are untouched");
+});
+
+test("noteToPlainText: title, body, then the list with ticks and indented sub-items; dashes when checkboxes are hidden", () => {
+  const n = note("n", { title: "Weekend", body: "Before Saturday", showChecklist: true, checklist: [item("a", { text: "Milk", done: true }), item("b", { text: "Oat milk", parentId: "a" }), item("c", { text: "  " }), item("d", { text: "Eggs" })] });
+  assert.equal(noteToPlainText(n), "Weekend\nBefore Saturday\n[x] Milk\n    [ ] Oat milk\n[ ] Eggs");
+  assert.equal(noteToPlainText({ ...n, showChecklist: false }), "Weekend\nBefore Saturday\n- Milk\n    - Oat milk\n- Eggs");
+  assert.equal(noteToPlainText(note("e")), "e");
 });

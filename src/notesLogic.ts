@@ -139,3 +139,30 @@ export function bucketChecklistItems(checklist: NoteItem[]): { open: NoteItem[];
   const isCompleted = (item: NoteItem) => item.parentId ? Boolean(byId.get(item.parentId)?.done) : Boolean(item.done);
   return { open: checklist.filter((item) => !isCompleted(item)), completed: checklist.filter(isCompleted) };
 }
+
+// A buying list (web: "Make this a buying list") keeps what you already got in view under "Got it". Only meaningful with checkboxes on.
+export function toggleBuyingList(note: Note): Note {
+  return { ...note, buyingList: !note.buyingList };
+}
+
+// "Start a new trip (untick all)": every checklist item back to not done, nothing else changed.
+export function untickAll(note: Note): Note {
+  return { ...note, checklist: note.checklist.map((item) => item.done ? { ...item, done: false } : item) };
+}
+
+export function hasTickedItems(note: Note): boolean {
+  return note.checklist.some((item) => item.done);
+}
+
+// The note as plain text to share or paste: title, body, then the list ([ ] / [x] with sub-items indented; "-" when checkboxes are off).
+export function noteToPlainText(note: Note): string {
+  const lines: string[] = [];
+  if (note.title) lines.push(note.title);
+  if (note.body) lines.push(note.body);
+  const ids = new Set(note.checklist.map((item) => item.id));
+  note.checklist.filter((item) => item.text.trim()).forEach((item) => {
+    const indent = item.parentId && ids.has(item.parentId) ? "    " : "";
+    lines.push(note.showChecklist === false ? `${indent}- ${item.text}` : `${indent}${item.done ? "[x]" : "[ ]"} ${item.text}`);
+  });
+  return lines.join("\n");
+}
