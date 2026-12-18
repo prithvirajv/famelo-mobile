@@ -13,7 +13,8 @@ import * as FileSystem from "expo-file-system/legacy";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, ApiError } from "./src/api";
-import { globalSearchResults, shouldShowOnboarding, dismissOnboarding, ONBOARDING_STEPS } from "./src/searchLogic";
+import { globalSearchResults, searchJumpResults, shouldShowOnboarding, dismissOnboarding, ONBOARDING_STEPS } from "./src/searchLogic";
+import { wealthQuickAdds, addQuickAccount, payslipSuggestion, addContribution, updateContribution, removeContribution, aiReviewRows, categorizeReviewRow, confirmAiPicks } from "./src/quickStartLogic";
 import type { SearchResult } from "./src/searchLogic";
 import { colors } from "./src/theme";
 import { registerPushToken } from "./src/push";
@@ -108,6 +109,9 @@ function money(value: number, currency = "USD") {
 // Set by AppContent so a removal anywhere (Ledger delete, Bank stream dismiss) can open the "why did you remove this" sheet.
 type RemovalRequest = { row: { accountId?: string; payee?: string; amount?: number | string; date?: string }; next: HouseholdState };
 let requestRemovalReason: ((request: RemovalRequest) => void) | null = null;
+// A bar for 8 seconds after a change that can be taken back. `restore` gets the latest saved state and returns the state with the change undone.
+let showUndoBar: ((message: string, restore: (current: HouseholdState) => HouseholdState) => void) | null = null;
+function offerUndo(message: string, restore: (current: HouseholdState) => HouseholdState) { if (showUndoBar) showUndoBar(message, restore); }
 
 // A deposit being removed (deleted from the Ledger, or dismissed from Bank stream) that is really a recorded paycheck is the household saying
 // "this is my paycheck": the payer is remembered so later deposits from it are held, and when the deposit differs from the recorded amount the
@@ -140,9 +144,21 @@ function AppContent() {
   const insets = useSafeAreaInsets();
   const [removalRequest, setRemovalRequest] = useState<RemovalRequest | null>(null);
   useEffect(() => { requestRemovalReason = setRemovalRequest; return () => { requestRemovalReason = null; }; }, []);
+  const [undoBar, setUndoBar] = useState<{ message: string; restore: (current: HouseholdState) => HouseholdState } | null>(null);
+  const undoTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    showUndoBar = (message, restore) => {
+      if (undoTimer.current) clearTimeout(undoTimer.current);
+      setUndoBar({ message, restore });
+      undoTimer.current = setTimeout(() => setUndoBar(null), 8000);
+    };
+    return () => { showUndoBar = null; if (undoTimer.current) clearTimeout(undoTimer.current); };
+  }, []);
   const [user, setUser] = useState<User | null>(null);
   const [households, setHouseholds] = useState<Household[]>([]);
   const [state, setState] = useState<HouseholdState | null>(null);
+  const stateLatest = useRef<HouseholdState | null>(null);
+  stateLatest.current = state;
   const [access, setAccess] = useState<HouseholdAccess | null>(null);
   const [privateData, setPrivateData] = useState<PrivateData | null>(null);
   const [tab, setTab] = useState<Tab>("home");
@@ -293,8 +309,17 @@ function AppContent() {
     </View>
     {error ? <Pressable style={styles.error} onPress={() => setError("")}><Text style={styles.errorText}>{error}</Text></Pressable> : null}
     {waitingNotice && subScreen !== "wealth" ? <Pressable style={styles.notice} onPress={() => { setSubScreen("wealth"); setWaitingNotice(""); }}><Text style={styles.noticeText}>{waitingNotice}</Text></Pressable> : null}
+    {undoBar ? <View style={styles.undoBar}>
+      <Text style={styles.undoText}>{undoBar.message}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Undo" hitSlop={10} onPress={() => { const bar = undoBar; setUndoBar(null); void save(bar.restore(stateLatest.current as HouseholdState)); }}><Text style={styles.undoAction}>Undo</Text></Pressable>
+    </View> : null}
     <View style={styles.page}>{page}</View>
-    <GlobalSearchModal visible={searchOpen} state={state} onClose={() => setSearchOpen(false)} onPick={(target) => {
+    <GlobalSearchModal visible={searchOpen} state={state} onClose={() => setSearchOpen(false)} onJump={(target) => {
+      setSearchOpen(false);
+      const [kind, id] = target.split(":");
+      if (kind === "screen") setSubScreen(id as never);
+      else { setSubScreen(null); setTab(id as Tab); }
+    }} onPick={(target) => {
       setSearchOpen(false);
       if (target === "decisions") { setSubScreen("decisions"); return; }
       setSubScreen(null); setTab(target);
@@ -571,7 +596,7 @@ function HelpScreen({ onBack }: { onBack: () => void }) {
 
 // Global search across transactions, notes, documents and decisions (web's search dialog). Documents are not part of the
 // household state, so they are fetched once the first time the overlay opens.
-function GlobalSearchModal({ visible, state, onClose, onPick }: { visible: boolean; state: HouseholdState; onClose: () => void; onPick: (target: SearchResult["target"]) => void }) {
+function GlobalSearchModal({ visible, state, onClose, onPick, onJump }: { visible: boolean; state: HouseholdState; onClose: () => void; onPick: (target: SearchResult["target"]) => void; onJump: (target: string) => void }) {
   const [query, setQuery] = useState("");
   const [documents, setDocuments] = useState<Array<{ name: string }> | null>(null);
   useEffect(() => {
@@ -584,20 +609,25 @@ function GlobalSearchModal({ visible, state, onClose, onPick }: { visible: boole
   }, [visible]);
   const results = useMemo(() => globalSearchResults(state, documents || [], query), [state, documents, query]);
   const trimmed = query.trim();
+  const jumps = useMemo(() => searchJumpResults(trimmed.length >= 2 || trimmed.length === 0 ? trimmed : "", state.accounts || []), [state.accounts, trimmed]);
   return <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
     <SafeAreaView style={styles.app} edges={["top", "left", "right", "bottom"]}>
       <View style={styles.searchBar}>
         <Ionicons name="search" size={20} color={colors.muted} />
-        <TextInput style={styles.searchInput} value={query} onChangeText={setQuery} placeholder="Search transactions, notes, documents, decisions" autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search" />
+        <TextInput style={styles.searchInput} value={query} onChangeText={setQuery} placeholder="Search transactions, notes, documents, decisions" autoFocus autoCapitalize="none" autoCorrect={false} returnKeyType="search" onSubmitEditing={() => { if (jumps[0]) onJump(jumps[0].target); else if (results[0]) onPick(results[0].target); }} />
         <Pressable accessibilityRole="button" accessibilityLabel="Close search" hitSlop={10} onPress={onClose}><Text style={styles.searchClose}>Close</Text></Pressable>
       </View>
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
-        {trimmed.length < 2 ? <Text style={styles.muted}>Type at least 2 characters to search.</Text>
-          : results.length === 0 ? <Text style={styles.muted}>No matches for "{trimmed}".</Text>
-          : results.map((result, index) => <Pressable key={`${result.type}-${index}`} style={styles.searchResult} onPress={() => onPick(result.target)}>
+        {trimmed.length < 2 ? <Text style={styles.muted}>Jump to a page or do something, or type 2 or more characters to search.</Text> : null}
+        {jumps.map((jump, index) => <Pressable key={`jump-${index}`} style={styles.searchResult} onPress={() => onJump(jump.target)}>
+          <Text style={styles.searchResultTitle}>{jump.title}</Text>
+          <Text style={styles.muted}>{jump.type} · {jump.detail}</Text>
+        </Pressable>)}
+        {trimmed.length >= 2 && results.length === 0 && jumps.length === 0 ? <Text style={styles.muted}>No matches for "{trimmed}".</Text> : null}
+        {trimmed.length >= 2 ? results.map((result, index) => <Pressable key={`${result.type}-${index}`} style={styles.searchResult} onPress={() => onPick(result.target)}>
             <Text style={styles.searchResultTitle}>{result.title}</Text>
             <Text style={styles.muted}>{result.type} · {result.detail}</Text>
-          </Pressable>)}
+          </Pressable>) : null}
       </ScrollView>
     </SafeAreaView>
   </Modal>;
@@ -835,6 +865,7 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   ];
   const warning = cashWarning(state, today, balanceOf);
   const [homeDocuments, setHomeDocuments] = useState<Document[]>([]);
+  const [reviewPicker, setReviewPicker] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
     api.documents().then((data) => { if (!cancelled) setHomeDocuments(data.documents); }).catch(() => { /* Home works without them */ });
@@ -863,6 +894,23 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
       .map((fund) => ({ name: fund.name || "Goal", left: Number(fund.target || 0) - Number(fund.saved || 0), dateLabel: shortDay(fund.targetDate as string), daysAway: daysBetween(today, fund.targetDate as string) }))
   });
   const setup = setupChecklistVisible(state);
+  // "Check what was sorted for you": bank rows the AI could not place, and rows it placed that nobody has confirmed yet.
+  const review = aiReviewRows(state.transactions, today);
+  const reviewRows = [...review.uncategorized, ...review.picks];
+  const reviewLines = allBudgetLines(state);
+  const reviewCategorize = (index: number, lineId: string) => {
+    const learned = learnFromLineChange(categorizeReviewRow(state, index, lineId, lineSnapshot(state, lineId)), index);
+    setReviewPicker(null);
+    void onSave(learned.state);
+  };
+  const reviewConfirm = (indices: number[]) => {
+    const result = confirmAiPicks(state, indices);
+    let next = result.state;
+    indices.forEach((index) => { const row = state.transactions[index]; if (row && String(row.payee || "").trim() && row.lineId) next = setPayeeRule(next, row.payee, row.lineId); });
+    void onSave(next);
+    const before = indices.map((index) => [index, state.transactions[index]] as const);
+    if (result.confirmed) offerUndo(`${result.confirmed} confirmed. The same category is used for those payees from now on.`, (current) => ({ ...current, transactions: current.transactions.map((row, index) => { const earlier = before.find(([at]) => at === index); return earlier && earlier[1] && current.transactions.length === state.transactions.length ? earlier[1] : row; }) }));
+  };
   const noteReminders = homeNoteReminders(state.notes.entries, today);
   const activity = homeRecentActivity(state);
 
@@ -1006,6 +1054,24 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
           <Text style={item.key === "cash" || item.key.startsWith("card:") ? styles.primaryButtonText : styles.secondaryButtonText}>{item.action.label}</Text>
         </Pressable>
       </View>)}
+    </Card> : null}
+    {reviewRows.length ? <Card>
+      <View style={styles.iouPersonHead}>
+        <View style={{ flex: 1 }}><Text style={styles.label}>BANK TRANSACTIONS</Text><Text style={styles.cardTitle}>Check what was sorted for you</Text></View>
+        {review.picks.length > 1 ? <Pressable style={styles.secondarySmall} onPress={() => reviewConfirm(review.picks.map((item) => item.index))}><Text style={styles.secondaryButtonText}>All {review.picks.length} look right</Text></Pressable> : null}
+      </View>
+      <Text style={styles.muted}>{review.uncategorized.length ? `${review.uncategorized.length} could not be placed. ` : ""}{review.picks.length ? `${review.picks.length} were placed by the AI. ` : ""}Confirm or change them and the app learns each payee.</Text>
+      {reviewRows.slice(0, 5).map(({ index, transaction }) => <View key={index} style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
+        <View style={styles.iouPersonHead}>
+          <View style={styles.rowCopy}><Text style={styles.rowTitle}>{transaction.payee}</Text><Text style={styles.rowDetail}>{shortDay(transaction.date)} · {money(Math.abs(Number(transaction.amount) || 0), currency)}{transaction.lineId ? ` · ${transaction.categoryName || ""} - ${transaction.subcategoryName || ""}` : " · needs a category"}</Text></View>
+        </View>
+        <View style={styles.choiceRow}>
+          <Pressable style={styles.secondarySmall} onPress={() => setReviewPicker(reviewPicker === index ? null : index)}><Text style={styles.secondaryButtonText}>{transaction.lineId ? "Change category" : "Choose a category"}</Text></Pressable>
+          {transaction.lineId ? <Pressable style={styles.secondarySmall} onPress={() => reviewConfirm([index])}><Text style={styles.secondaryButtonText}>Looks right</Text></Pressable> : null}
+        </View>
+        {reviewPicker === index ? <OptionList title="Which category?" onClose={() => setReviewPicker(null)} options={reviewLines.map((line) => ({ label: `${line.category} - ${line.name}`, onPress: () => reviewCategorize(index, line.id) }))} /> : null}
+      </View>)}
+      {reviewRows.length > 5 ? <Pressable style={styles.secondarySmall} onPress={() => onGoTab("budget")}><Text style={styles.secondaryButtonText}>{reviewRows.length - 5} more in Budget</Text></Pressable> : null}
     </Card> : null}
     {expiring.length ? <Card>
       <View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Expiring documents</Text><Pressable onPress={() => onGoTab("documents")}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>Open</Text></Pressable></View>
@@ -4999,6 +5065,12 @@ function Wealth({ state, onSave, onBack }: { state: HouseholdState; onSave: (nex
             </React.Fragment>)}
           </View>)
         : <Text style={styles.muted}>No accounts yet</Text>}
+      {wealthQuickAdds(accounts).length ? <View>
+        <Text style={[styles.label, { marginTop: 14 }]}>Quick add</Text>
+        <View style={styles.choiceRow}>
+          {wealthQuickAdds(accounts).map((quick) => <Pressable key={quick.name} style={styles.choice} onPress={() => void onSave(addQuickAccount(state, quick, uniqueId("account"), today()))}><Text style={styles.choiceText}>+ {quick.name}</Text></Pressable>)}
+        </View>
+      </View> : null}
       <Text style={[styles.label, { marginTop: 14 }]}>Add account</Text>
       <TextInput style={styles.input} value={newAccountName} onChangeText={setNewAccountName} placeholder="Checking" />
       <View style={styles.choiceRow}>
@@ -5581,7 +5653,9 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
   };
 
   const deleteOccurrence = (occurrenceId: string) => {
+    const removed = occurrences.find((occurrence) => occurrence.id === occurrenceId);
     void onSave({ ...state, paycheckOccurrences: occurrences.filter((occurrence) => occurrence.id !== occurrenceId) });
+    if (removed) offerUndo("Removed that pay date.", (current) => (current.paycheckOccurrences || []).some((item) => item.seriesId === removed.seriesId && item.date === removed.date) ? current : { ...current, paycheckOccurrences: [...(current.paycheckOccurrences || []), removed] });
   };
 
   const updateOccurrenceAmount = (occurrenceId: string, value: string) => {
@@ -5595,7 +5669,8 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
   // paycheck no longer matches what they were generated under.
   const [editingPaycheckId, setEditingPaycheckId] = useState<string | null>(null);
   const [paycheckDraft, setPaycheckDraft] = useState({ name: "", amount: "", date: "", endDate: "" });
-  const [picker, setPicker] = useState<{ kind: "deposit" | "line"; paycheckId: string } | null>(null);
+  const [picker, setPicker] = useState<{ kind: "deposit" | "line" | "contribution"; paycheckId: string; contributionId?: string } | null>(null);
+  const payslipHint = payslipSuggestion(state);
   const [assignAmount, setAssignAmount] = useState("");
   const lines = state.budget.categories.flatMap((category) => category.lines.map((line) => ({ ...line, category: category.name })));
   const applyPaycheckPatch = async (paycheckId: string, patch: Parameters<typeof updatePaycheck>[2]) => {
@@ -5623,6 +5698,13 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
 
   return <Page>
     <SubScreenHeader title="Paycheck/Income" onBack={onBack} />
+
+    {payslipHint ? <Card>
+      <Text style={styles.label}>SUGGESTION</Text>
+      <Text style={styles.rowTitle}>{payslipHint.waiting.map((account) => account.name).join(" and ")} {payslipHint.waiting.length === 1 ? "is" : "are"} paid from your payslip, but no paycheck feeds {payslipHint.waiting.length === 1 ? "it" : "them"}.</Text>
+      <Text style={styles.rowDetail}>Add the contribution to {payslipHint.target.name} and type the amount taken from each payslip. Your bank deposit stays the same.</Text>
+      {payslipHint.waiting.map((account) => <Pressable key={account.id} style={styles.secondarySmall} onPress={() => { void onSave(addContribution(state, payslipHint.target.id, account.id, uniqueId("contribution"), today())); setEditingPaycheckId(payslipHint.target.id); startEditPaycheck(payslipHint.target); }}><Text style={styles.secondaryButtonText}>Add {account.name} to {payslipHint.target.name}</Text></Pressable>)}
+    </Card> : null}
 
     <Card>
       <Text style={styles.cardTitle}>This month's pay dates</Text>
@@ -5687,6 +5769,19 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
               <Pressable style={[styles.secondarySmall, { marginTop: 8 }]} onPress={() => setPicker({ kind: "deposit", paycheckId: paycheck.id })}><Text style={styles.secondaryButtonText}>Deposit to: {accounts.find((account) => account.id === paycheck.depositAccountId)?.name || "Not linked"}</Text></Pressable>
               {picker?.kind === "deposit" && picker.paycheckId === paycheck.id ? <OptionList title="Deposit to" onClose={() => setPicker(null)} options={[{ label: "Not linked", onPress: () => void applyPaycheckPatch(paycheck.id, { depositAccountId: "" }) }, ...accounts.filter((account) => account.type !== "credit_card").map((account) => ({ label: account.name, onPress: () => void applyPaycheckPatch(paycheck.id, { depositAccountId: account.id }) }))]} /> : null}
             </> : null}
+            <Text style={styles.label}>Taken from each payslip (401(k), ESPP)</Text>
+            {(paycheck.contributions || []).length ? (paycheck.contributions || []).map((item) => <View key={item.id} style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
+              <View style={styles.iouPersonHead}>
+                <Pressable style={[styles.secondarySmall, { flex: 1 }]} onPress={() => setPicker(picker?.kind === "contribution" && picker.contributionId === item.id ? null : { kind: "contribution", paycheckId: paycheck.id, contributionId: item.id })}><Text style={styles.secondaryButtonText}>Into: {accounts.find((account) => account.id === item.accountId)?.name || "Choose an account"}</Text></Pressable>
+                <Pressable accessibilityLabel="Remove this contribution" hitSlop={8} onPress={() => { void onSave(removeContribution(state, paycheck.id, item.id)); offerUndo("Removed the payslip contribution.", (current) => ({ ...current, paychecks: (current.paychecks || []).map((entry) => entry.id !== paycheck.id || (entry.contributions || []).some((c) => c.id === item.id) ? entry : { ...entry, contributions: [...(entry.contributions || []), item] }) })); }}><Ionicons name="close-circle-outline" size={22} color={colors.coral} /></Pressable>
+              </View>
+              {picker?.kind === "contribution" && picker.contributionId === item.id ? <OptionList title="Into which account?" onClose={() => setPicker(null)} options={accounts.filter((account) => account.type !== "credit_card" && !account.closedAt).map((account) => ({ label: account.name, onPress: () => void onSave(updateContribution(state, paycheck.id, item.id, { accountId: account.id })) }))} /> : null}
+              <Text style={styles.rowDetail}>Amount each payslip</Text>
+              <TextInput key={`${item.id}-${item.amount}`} style={styles.input} defaultValue={item.amount ? String(item.amount) : ""} placeholder="0.00" keyboardType="decimal-pad" onEndEditing={(event) => { const amount = Number(event.nativeEvent.text); if (amount >= 0 && amount !== item.amount) void onSave(updateContribution(state, paycheck.id, item.id, { amount })); }} />
+              <Text style={styles.rowDetail}>Counted from (YYYY-MM-DD)</Text>
+              <TextInput key={`${item.id}-${item.since}`} style={styles.input} defaultValue={item.since || ""} autoCapitalize="none" onEndEditing={(event) => { const since = event.nativeEvent.text.trim(); if (/^\d{4}-\d{2}-\d{2}$/.test(since) && since !== item.since) void onSave(updateContribution(state, paycheck.id, item.id, { since })); }} />
+            </View>) : <Text style={styles.muted}>None. Add one if part of this pay goes to a 401(k) or ESPP before it reaches the bank.</Text>}
+            {accounts.some((account) => account.type !== "credit_card") ? <Pressable style={styles.secondarySmall} onPress={() => { const target = accounts.find((account) => account.type === "investment" && /401|espp|retire|stock plan/i.test(account.name) && !account.closedAt) || accounts.find((account) => account.type !== "credit_card" && !account.closedAt); if (target) void onSave(addContribution(state, paycheck.id, target.id, uniqueId("contribution"), today())); }}><Text style={styles.secondaryButtonText}>Add a contribution</Text></Pressable> : null}
             <Text style={styles.label}>Bills paid from this income</Text>
             {paycheck.assignedLineIds.length ? paycheck.assignedLineIds.map((lineId) => <View key={lineId} style={styles.checkRow}>
               <Text style={[styles.rowDetail, { flex: 1 }]}>{lineLabel(lineId)}</Text>
@@ -5749,6 +5844,7 @@ const styles = StyleSheet.create({
   searchBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }, searchInput: { flex: 1, fontSize: 16, color: colors.text, paddingVertical: 8 }, searchClose: { color: colors.green, fontWeight: "700" },
   searchResult: { backgroundColor: colors.surface, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 12, gap: 3 }, searchResultTitle: { fontWeight: "700", color: colors.text, fontSize: 15 },
   onboardingBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 }, onboardingActions: { flexDirection: "row", gap: 8 }, onboardingAction: { flex: 1 }, onboardingCard: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, gap: 12 },
+  undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: colors.text, paddingHorizontal: 16, paddingVertical: 10 }, undoText: { color: "#fff", flex: 1, fontWeight: "600" }, undoAction: { color: "#9ee7c4", fontWeight: "800", fontSize: 15 },
   notice: { backgroundColor: "#e8f6ef", padding: 10 }, noticeText: { color: colors.green, textAlign: "center", fontWeight: "700" },
   error: { backgroundColor: "#fff0f0", padding: 10 }, errorText: { color: colors.coral, textAlign: "center", fontWeight: "700" }, page: { flex: 1 }, content: { padding: 18, paddingBottom: 32, gap: 14 },
   titleBlock: { marginBottom: 2 }, eyebrow: { color: colors.muted, fontWeight: "800", fontSize: 12 }, title: { marginTop: 3, color: colors.text, fontWeight: "800", fontSize: 30 },
