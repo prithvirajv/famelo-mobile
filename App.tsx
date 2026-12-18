@@ -4345,6 +4345,7 @@ function CollapsibleCard({ id, label, title, summary, startCollapsed, children }
 function TaxSheetCard({ state, year, onSave }: { state: HouseholdState; year: number; onSave: (next: HouseholdState) => Promise<void> }) {
   const currency = state.household.currency;
   const tags = taxTagSummary(state.transactions, year);
+  const [exportOpen, setExportOpen] = useState(false); // one Export button opens the list of things the card can export
   const suggestions = taxTagSuggestions(state.transactions, year, state.goals?.dismissedTaxTags || []).slice(0, 6);
   const names = () => new Map(state.budget.categories.flatMap((category) => category.lines).map((line) => [line.id, line.name] as const));
   const printSummary = async () => {
@@ -4392,12 +4393,13 @@ function TaxSheetCard({ state, year, onSave }: { state: HouseholdState; year: nu
   return <CollapsibleCard id="reports.tax" label="TAX TIME" title={`Tax sheet for ${year}`} startCollapsed summary={tags.length ? `${tags.length} tag${tags.length === 1 ? "" : "s"}, ${exactMoney(tags.reduce((sum, tag) => sum + tag.total, 0), currency)}` : "nothing tagged yet"}>
     {tags.length ? <>
       <Text style={styles.muted}>Your tagged transactions from {year}, by tag. A transaction with two tags shows under both, so do not add the tags together.</Text>
-      {tags.map((entry) => <View key={entry.tag}>
-        <Row title={entry.tag} detail={`${entry.count} transaction${entry.count === 1 ? "" : "s"}`} value={exactMoney(entry.total, currency)} />
-        <Pressable accessibilityLabel={`Share the ${entry.tag} tax sheet`} style={styles.secondarySmall} onPress={() => void share(entry.tag)}><Text style={styles.secondaryButtonText}>Share {entry.tag}</Text></Pressable>
-      </View>)}
-      <Pressable style={styles.primaryButton} onPress={() => void share("*")}><Text style={styles.primaryButtonText}>Share all tags (CSV)</Text></Pressable>
-      <Pressable accessibilityLabel="Print or save the tax summary as a PDF" style={styles.secondarySmall} onPress={() => void printSummary()}><Text style={styles.secondaryButtonText}>Print summary / save PDF</Text></Pressable>
+      {tags.map((entry) => <Row key={entry.tag} title={entry.tag} detail={`${entry.count} transaction${entry.count === 1 ? "" : "s"}`} value={exactMoney(entry.total, currency)} />)}
+      <Pressable accessibilityRole="button" accessibilityState={{ expanded: exportOpen }} accessibilityLabel="Export the tax sheet" style={styles.primaryButton} onPress={() => setExportOpen(!exportOpen)}><Text style={styles.primaryButtonText}>Export {exportOpen ? "▴" : "▾"}</Text></Pressable>
+      {exportOpen ? <View>
+        <Pressable accessibilityLabel="Share all tags as a CSV" style={styles.secondarySmall} onPress={() => { setExportOpen(false); void share("*"); }}><Text style={styles.secondaryButtonText}>All tags (CSV)</Text></Pressable>
+        {tags.map((entry) => <Pressable key={entry.tag} accessibilityLabel={`Share the ${entry.tag} tax sheet`} style={styles.secondarySmall} onPress={() => { setExportOpen(false); void share(entry.tag); }}><Text style={styles.secondaryButtonText}>{entry.tag} only (CSV)</Text></Pressable>)}
+        <Pressable accessibilityLabel="Print or save the tax summary as a PDF" style={styles.secondarySmall} onPress={() => { setExportOpen(false); void printSummary(); }}><Text style={styles.secondaryButtonText}>Print summary / save PDF</Text></Pressable>
+      </View> : null}
     </> : <Text style={styles.muted}>Tag transactions in Activity (for example charity, medical or work) and they are added up here by tag, ready to share as a spreadsheet for your tax preparer.</Text>}
     {suggestionList}
   </CollapsibleCard>;

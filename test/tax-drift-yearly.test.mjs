@@ -119,3 +119,11 @@ test("the Tax sheet card starts collapsed and the choice is remembered on the ph
   assert.match(app, /AsyncStorage\.setItem\(CARD_COLLAPSE_KEY/);
   assert.match(app, /accessibilityLabel=\{`\$\{collapsed \? "Show" : "Hide"\} \$\{title\}`\}/);
 });
+
+test("the Tax sheet card has one Export button that opens the list, not separate Share buttons", () => {
+  const app = fs.readFileSync(new URL("../App.tsx", import.meta.url), "utf8");
+  assert.match(app, /accessibilityLabel="Export the tax sheet"/);
+  assert.match(app, /const \[exportOpen, setExportOpen\] = useState\(false\)/);
+  assert.ok(!app.includes("<Text style={styles.primaryButtonText}>Share all tags (CSV)</Text>"));
+  assert.ok(!/Share \{entry\.tag\}/.test(app));
+});
