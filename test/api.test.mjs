@@ -75,7 +75,9 @@ test("Bills is reachable from More and reads dueDay bills straight off the share
   assert.match(app, /onOpenBills=\{\(\) => setSubScreen\("bills"\)\}/);
   const body = extractFunctionSource(app, "Bills");
   assert.match(body, /bill\.dueDay/);
-  assert.doesNotMatch(body, /onSave\(/, "Bills itself does not add or edit bills, same as web");
+  // Bills does not add or edit bills (same as web); its one change is "Not a bill", which clears a line's due day.
+  assert.equal((body.match(/onSave\(/g) || []).length, 1);
+  assert.match(body, /onSave\(markNotABill\(state, lineId\)\)/);
   assert.match(body, /<CashOutlookCard state=\{state\} onSave=\{onSave\}/, "card due dates and outlook settings are saved by the outlook card");
   assert.match(body, /<RepeatingChargesCard state=\{state\} onSave=\{onSave\}/);
 });

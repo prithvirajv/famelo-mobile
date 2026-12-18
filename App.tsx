@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator, Alert, AppState, BackHandler, Image, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, RefreshControl,
-  ScrollView, Share, StyleSheet, Text, TextInput, View
+  ScrollView, Share, StyleSheet, Text, TextInput, View, useColorScheme
 } from "react-native";
 import { Ionicons } from "@expo/vector-icons";
 import { StatusBar } from "expo-status-bar";
@@ -14,10 +14,13 @@ import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, ApiError } from "./src/api";
 import { globalSearchResults, searchJumpResults, shouldShowOnboarding, dismissOnboarding, ONBOARDING_STEPS } from "./src/searchLogic";
+import { allowanceInUse, allowanceOwed, markAllowancePaid } from "./src/allowanceLogic";
+import { yearReview, yearReviewDefaultYear } from "./src/yearReviewLogic";
 import { planFillRows, applyFillRows, budgetWatchRows } from "./src/budgetWatchLogic";
 import { wealthQuickAdds, addQuickAccount, payslipSuggestion, addContribution, updateContribution, removeContribution, aiReviewRows, categorizeReviewRow, confirmAiPicks } from "./src/quickStartLogic";
 import type { SearchResult } from "./src/searchLogic";
-import { colors } from "./src/theme";
+import { colors, applyTheme, noteBackground, themeIsDark } from "./src/theme";
+import type { ThemeMode } from "./src/theme";
 import { registerPushToken } from "./src/push";
 import { linesMissingPlan } from "./src/planningLogic";
 import { applyChecklistToggle, formatShortDate, formatMonthLabel, shiftMonthKey, switchBudgetMonth, fillMissingPlanOnce, copyBudgetFromMonth, availablePreviousBudgets, toggleRollover, ensureRecurringBudgetBills, enableRecurringBill, disableRecurringBill, updateRecurringBill, groceryEstimateAmount, recurringBudgetSetAside, mealWeeksForMonth, currentMealWeekNumber, weekDayDatesForWeek } from "./src/planningLogic";
@@ -68,14 +71,14 @@ import { analyzePrices } from "./src/priceLogic";
 import type { PriceGroup } from "./src/priceLogic";
 import { investmentsSummary } from "./src/investmentsLogic";
 import { aiReviewCounts, doNextList, setupChecklistVisible } from "./src/doNextLogic";
-import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
-import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance } from "./src/forecastLogic";
+import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
+import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance, payslipSavingPerMonth } from "./src/forecastLogic";
 import type { ForecastEventKind, ForecastPlan, ForecastSettings } from "./src/forecastLogic";
 import { noteLinkedImages, imageContentType, photoFileName } from "./src/notePhotosLogic";
 import { guessAccountType, parseBankCsvTransactions, buildBankStreamDrafts, previewTransactionCleanup, applyTransactionCleanup, removedTransactionsCsv, cleanupSummary, draftsNeedingAi, applyAiSuggestions, autoAcceptSafeDrafts, adoptPostedRefunds, importSummary, AI_IMPORT_CHUNK_SIZE, reviewDrafts, pendingDraftCountsByAccount, acceptDraft, dismissDraft, updateDraft, clearDraftsForAccount, moveDraftToTransfer, learnFromLineChange, setPayeeRule, categoryRuleEntries, removeCategoryRule, splitRecordWithFriends, exceedsStateLimit, setCategorizationRule, displayDraftAmount, storedDraftAmount, setAccountForUnlinkedDrafts, clearHistorySuggestions, sortDrafts, planBulkTransfers, planBulkLedgerTransfers, draftsAfterPairs, planBulkDuplicateSkips, transferRepeatOf, findDuplicateTransfer, planDuplicateTransferRemoval, planPaycheckLearning, applyPaycheckLearning, rememberRemovedRow, REMOVAL_REASONS, removalRuleKeys, setRemovalRule, removeRemovalRule, rememberRemovalReason, depositWorthAsking, planSalaryLearning, learnSalaryFromRemovedDeposit, startPaycheckFromRemovedDeposit, learnFromBulkLineChange, learnedExamples, learnedAccountExamples, applyBulkTransfers, applyBulkLedgerTransfers, applyBulkDuplicateSkips } from "./src/bankStreamLogic";
 import type { DraftReview, DraftSortField, FriendShare, IouSource, ParsedBankRow, SplitWithFriendsOptions } from "./src/bankStreamLogic";
 import type { LedgerSortField, RecurringRepeat } from "./src/budgetLogic";
-import { addCategory, addLine, updateLine, budgetDeletionImpact, deleteBudgetLines, allBudgetLines, lineSnapshot, makeTransaction, transactionAssignmentLabel, addTagsDeduped, removeTag, tagSuggestions, setTransactionTags, splitEditorInitialRows, splitRemaining, canSaveSplit, applySplit, removeSplit, applyLineToTransactions, sortLedgerEntries, filterCategoriesByOwner, ensureRecurringExpensesPosted, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, RECURRING_REPEAT_LABELS } from "./src/budgetLogic";
+import { markNotABill, addCategory, addLine, updateLine, budgetDeletionImpact, deleteBudgetLines, allBudgetLines, lineSnapshot, makeTransaction, transactionAssignmentLabel, addTagsDeduped, removeTag, tagSuggestions, setTransactionTags, splitEditorInitialRows, splitRemaining, canSaveSplit, applySplit, removeSplit, applyLineToTransactions, sortLedgerEntries, filterCategoriesByOwner, ensureRecurringExpensesPosted, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, RECURRING_REPEAT_LABELS } from "./src/budgetLogic";
 
 type Tab = "home" | "budget" | "calendar" | "notes" | "journal" | "plan" | "documents" | "meals" | "more";
 const tabs: Array<{ id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
@@ -144,6 +147,14 @@ function mobileAssetValue(asset: NonNullable<HouseholdState["goals"]>["netWorth"
 
 function AppContent() {
   const insets = useSafeAreaInsets();
+  // Appearance: light (default), dark, or follow the phone. The choice is kept on this device. Applying it here, during render, means every
+  // screen below reads the new colors and stylesheet in the same pass.
+  const [themeMode, setThemeMode] = useState<ThemeMode>("light");
+  const systemScheme = useColorScheme();
+  const wantDark = themeMode === "dark" || (themeMode === "system" && systemScheme === "dark");
+  if (themeIsDark() !== wantDark) { applyTheme(wantDark); styles = buildStyles(); }
+  useEffect(() => { void AsyncStorage.getItem("famelo-theme-mode").then((value) => { if (value === "dark" || value === "system" || value === "light") setThemeMode(value); }).catch(() => undefined); }, []);
+  const changeThemeMode = (mode: ThemeMode) => { setThemeMode(mode); void AsyncStorage.setItem("famelo-theme-mode", mode).catch(() => undefined); };
   const [removalRequest, setRemovalRequest] = useState<RemovalRequest | null>(null);
   useEffect(() => { requestRemovalReason = setRemovalRequest; return () => { requestRemovalReason = null; }; }, []);
   const [undoBar, setUndoBar] = useState<{ message: string; restore: (current: HouseholdState) => HouseholdState } | null>(null);
@@ -281,7 +292,7 @@ function AppContent() {
     : subScreen === "prices" ? <PricesScreen currency={state.household.currency} onBack={() => setSubScreen(null)} />
     : subScreen === "investments" ? <InvestmentsScreen state={state} onBack={() => setSubScreen(null)} />
     : subScreen === "forecast" ? <ForecastScreen state={state} onSave={save} onBack={() => setSubScreen(null)} />
-    : subScreen === "profile" ? <ProfileScreen user={user} onUserChange={setUser} plans={activePrivateData.plans} onSavePlans={savePlans} onBack={() => setSubScreen(null)} />
+    : subScreen === "profile" ? <ProfileScreen user={user} onUserChange={setUser} plans={activePrivateData.plans} onSavePlans={savePlans} themeMode={themeMode} onThemeChange={changeThemeMode} onBack={() => setSubScreen(null)} />
     : subScreen === "sharing" ? <SharingScreen state={state} access={access} onSave={save} onRefreshAccess={async () => { try { setAccess(await api.householdAccess()); } catch { /* keep the last list */ } }} onBack={() => setSubScreen(null)} />
     : subScreen === "recipes" ? <Recipes state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "decisions" ? <Decisions state={state} user={user} onSave={save} onBack={() => setSubScreen(null)} />
@@ -300,7 +311,7 @@ function AppContent() {
       onOpenWealth={() => setSubScreen("wealth")} onOpenBills={() => setSubScreen("bills")} onOpenPaychecks={() => setSubScreen("paychecks")} onOpenDecisions={() => setSubScreen("decisions")} onOpenBankStream={() => setSubScreen("bankStream")} onOpenRecipes={() => setSubScreen("recipes")} onOpenProfile={() => setSubScreen("profile")} onOpenSharing={() => setSubScreen("sharing")} onOpenHelp={() => setSubScreen("help")} onOpenPrices={() => setSubScreen("prices")} onOpenInvestments={() => setSubScreen("investments")} onOpenForecast={() => setSubScreen("forecast")} />;
 
   return <SafeAreaView style={styles.app} edges={["top", "left", "right"]}>
-    <StatusBar style="dark" />
+    <StatusBar style={wantDark ? "light" : "dark"} />
     <View style={styles.header}>
       <View><Text style={styles.brand}>FamilyLoop</Text><Text style={styles.household}>{selected?.name || state.household.name}</Text></View>
       <View style={styles.headerActions}>
@@ -431,7 +442,7 @@ function Recipes({ state, onSave, onBack }: { state: HouseholdState; onSave: (ne
 }
 
 // Name, email-verification status and password change (web's Profile page). The shared demo account cannot be edited.
-function ProfileScreen({ user, onUserChange, plans, onSavePlans, onBack }: { user: User; onUserChange: (next: User) => void; plans: PrivateData["plans"]; onSavePlans: (next: PrivateData["plans"]) => Promise<void>; onBack: () => void }) {
+function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onThemeChange, onBack }: { user: User; onUserChange: (next: User) => void; plans: PrivateData["plans"]; onSavePlans: (next: PrivateData["plans"]) => Promise<void>; themeMode: ThemeMode; onThemeChange: (mode: ThemeMode) => void; onBack: () => void }) {
   const demo = isDemoAccount(user.email);
   const [name, setName] = useState(user.name);
   const [nameMessage, setNameMessage] = useState("");
@@ -462,6 +473,15 @@ function ProfileScreen({ user, onUserChange, plans, onSavePlans, onBack }: { use
 
   return <Page>
     <SubScreenHeader title="Profile" eyebrow="ACCOUNT" onBack={onBack} />
+    <Card>
+      <Text style={styles.cardTitle}>Appearance</Text>
+      <Text style={styles.muted}>Light is the default. Dark is easier on the eyes at night; System follows your phone's setting. It is kept on this phone only.</Text>
+      <View style={styles.choiceRow}>
+        {(["light", "dark", "system"] as ThemeMode[]).map((mode) => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: themeMode === mode }} style={[styles.choice, themeMode === mode && styles.choiceActive]} onPress={() => onThemeChange(mode)}>
+          <Text style={[styles.choiceText, themeMode === mode && styles.choiceTextActive]}>{mode === "light" ? "Light" : mode === "dark" ? "Dark" : "System"}</Text>
+        </Pressable>)}
+      </View>
+    </Card>
     {demo ? <Card><Text style={styles.muted}>The demo account is shared by every visitor, so its name and password can't be changed.</Text></Card> : <>
       <Card>
         <Text style={styles.cardTitle}>Your profile</Text>
@@ -900,6 +920,12 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   const review = aiReviewRows(state.transactions, today);
   const reviewRows = [...review.uncategorized, ...review.picks];
   const reviewLines = allBudgetLines(state);
+  // Charges worth a second look: far above the payee's usual, or a new monthly subscription.
+  const odd = oddCharges(state.transactions, today, state.goals?.reviewedCharges || []).slice(0, 4);
+  const markOddFine = (id: string) => {
+    void onSave({ ...state, goals: { ...(state.goals || {}), reviewedCharges: [...(state.goals?.reviewedCharges || []), id].slice(-200) } });
+    offerUndo("Marked as fine.", (current) => ({ ...current, goals: { ...(current.goals || {}), reviewedCharges: (current.goals?.reviewedCharges || []).filter((item) => item !== id) } }));
+  };
   const reviewCategorize = (index: number, lineId: string) => {
     const learned = learnFromLineChange(categorizeReviewRow(state, index, lineId, lineSnapshot(state, lineId)), index);
     setReviewPicker(null);
@@ -1085,6 +1111,15 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
         {reviewPicker === index ? <OptionList title="Which category?" onClose={() => setReviewPicker(null)} options={reviewLines.map((line) => ({ label: `${line.category} - ${line.name}`, onPress: () => reviewCategorize(index, line.id) }))} /> : null}
       </View>)}
       {reviewRows.length > 5 ? <Pressable style={styles.secondarySmall} onPress={() => onGoTab("budget")}><Text style={styles.secondaryButtonText}>{reviewRows.length - 5} more in Budget</Text></Pressable> : null}
+    </Card> : null}
+    {odd.length ? <Card>
+      <Text style={styles.label}>WATCH</Text>
+      <Text style={styles.cardTitle}>{odd.length === 1 ? "A charge worth a look" : `${odd.length} charges worth a look`}</Text>
+      {odd.map((item) => <View key={item.id} style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
+        <Text style={styles.rowTitle}>{item.payee}</Text>
+        <Text style={styles.rowDetail}>{shortDay(item.date)} · {item.kind === "big" ? `${exactMoney(item.amount, currency)}, usually about ${exactMoney(item.usual, currency)}` : `${exactMoney(item.amount, currency)}, now the third month running. A new subscription?`}</Text>
+        <Pressable style={styles.secondarySmall} onPress={() => markOddFine(item.id)}><Text style={styles.secondaryButtonText}>That's fine</Text></Pressable>
+      </View>)}
     </Card> : null}
     {expiring.length ? <Card>
       <View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Expiring documents</Text><Pressable onPress={() => onGoTab("documents")}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>Open</Text></Pressable></View>
@@ -1705,6 +1740,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
   const [location, setLocation] = useState("");
   const [filterOwner, setFilterOwner] = useState("");
   const [choreRecurrence, setChoreRecurrence] = useState<ChoreRecurrence>("once");
+  const [choreReward, setChoreReward] = useState("");
   const kind = editing?.kind || (addKind === "chore" ? "chore" : "event");
   // Birthdays/anniversaries share the event form but repeat yearly on a fixed month-day, remind N days before, and are
   // "wished" per year instead of marked done.
@@ -1718,6 +1754,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
     setTime(targetKind === "event" ? ((item as typeof state.calendar.events[number]).dateTime || "").slice(11, 16) || "09:00" : "09:00");
     setRemindDays(targetKind === "event" ? Number((item as typeof state.calendar.events[number]).reminderDays ?? 1) : 1);
     setChoreRecurrence(targetKind === "chore" ? (item as typeof state.calendar.chores[number]).recurrence || "once" : "once");
+    setChoreReward(targetKind === "chore" && Number((item as typeof state.calendar.chores[number]).reward) > 0 ? String((item as typeof state.calendar.chores[number]).reward) : "");
     setLocation((item as { location?: string }).location || "");
   };
   // "From photo": the picture is sent inline to the server's vision model (never stored) and comes back
@@ -1806,7 +1843,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
     setImportDrafts(null);
     Alert.alert("Import complete", `Imported ${imported} calendar item${imported === 1 ? "" : "s"}.`);
   };
-  const resetForm = () => { setEditing(null); setTitle(""); setDate(`${state.budget.month}-01`); setRecurrence("once"); setTime("09:00"); setRemindDays(1); setChoreRecurrence("once"); setLocation(""); };
+  const resetForm = () => { setEditing(null); setTitle(""); setDate(`${state.budget.month}-01`); setRecurrence("once"); setTime("09:00"); setRemindDays(1); setChoreRecurrence("once"); setChoreReward(""); setLocation(""); };
   const saveItem = async () => {
     if (!title.trim() || !date) return;
     const member = members.find((item) => item.email === owner);
@@ -1833,7 +1870,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
         ...item, title: title.trim(), startDate: date, nextDue: date, assignee: owner, assigneeName: ownerName,
         // keep a multi-assignee list set on web unless the single owner picked here actually changed
         assignees: item.assignee === owner && item.assignees?.length ? item.assignees : ownerAssignee,
-        recurrence: choreRecurrence, cadence: choreCadenceLabels[choreRecurrence], location: location.trim()
+        recurrence: choreRecurrence, cadence: choreCadenceLabels[choreRecurrence], location: location.trim(), reward: Math.max(0, Math.round((Number(choreReward) || 0) * 100) / 100)
       } : item);
     } else if (editing?.kind === "event") {
       const existing = state.calendar.events[editing.index];
@@ -1855,7 +1892,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
         ...(item.type === "reminder" ? { recurrence, location: location.trim(), ...timing } : {})
       } : item);
     } else if (kind === "chore") {
-      next.calendar.chores.push({ id: `chore-${Date.now()}`, title: title.trim(), assignee: owner, assigneeName: ownerName, assignees: ownerAssignee, cadence: choreCadenceLabels[choreRecurrence], nextDue: date, startDate: date, recurrence: choreRecurrence, location: location.trim(), completedBy: {} });
+      next.calendar.chores.push({ id: `chore-${Date.now()}`, title: title.trim(), assignee: owner, assigneeName: ownerName, assignees: ownerAssignee, cadence: choreCadenceLabels[choreRecurrence], nextDue: date, startDate: date, recurrence: choreRecurrence, location: location.trim(), reward: Math.max(0, Math.round((Number(choreReward) || 0) * 100) / 100), completedBy: {} });
     } else {
       if (time.trim() && !isValidClockTime(time)) return Alert.alert("Invalid time", "Use 24-hour HH:MM, for example 14:30.");
       const timing = reminderTiming(date, time);
@@ -1953,6 +1990,8 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
       <View style={styles.choiceRow}>{(["once", "weekly", "monthly", "yearly"] as ReminderRecurrence[]).map((item) => <Pressable key={item} style={[styles.choice, recurrence === item && styles.choiceActive]} onPress={() => setRecurrence(item)}><Text style={[styles.choiceText, recurrence === item && styles.choiceTextActive]}>{reminderRecurrenceLabels[item]}</Text></Pressable>)}</View>
     </>}
     {kind === "chore" && <>
+      <Text style={styles.label}>Allowance each time it is done (optional)</Text>
+      <TextInput style={styles.input} value={choreReward} onChangeText={setChoreReward} placeholder="0" keyboardType="decimal-pad" />
       <Text style={styles.label}>Repeat</Text>
       <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>{(Object.keys(choreCadenceLabels) as ChoreRecurrence[]).map((item) => <Pressable key={item} style={[styles.choice, choreRecurrence === item && styles.choiceActive]} onPress={() => setChoreRecurrence(item)}><Text style={[styles.choiceText, choreRecurrence === item && styles.choiceTextActive]}>{choreCadenceLabels[item]}</Text></Pressable>)}</ScrollView>
     </>}
@@ -1992,7 +2031,22 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
         : <Text style={styles.rowDetail}>{completed.length}/{assignees.length} done</Text>) : null}
       <Pressable onPress={() => deleteEvent(index)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
     </View>;
-  })}</Card><Card><Text style={styles.cardTitle}>Chore rotation</Text>{state.calendar.chores.map((item, index) => {
+  })}</Card>{allowanceInUse(state.calendar.chores) ? <Card>
+    <Text style={styles.label}>CHORES</Text><Text style={styles.cardTitle}>Allowance</Text>
+    {(() => {
+      const owed = allowanceOwed(state.calendar.chores, state.calendar.allowancePaid || {}, localDateKey());
+      if (!owed.length) return <Text style={styles.muted}>Nothing earned yet. When someone marks a chore with an allowance as done, it adds up here.</Text>;
+      return owed.map((person) => <View key={person.key} style={styles.row}>
+        <View style={styles.rowCopy}><Text style={styles.rowTitle}>{person.name}</Text><Text style={styles.rowDetail}>{person.count} chore{person.count === 1 ? "" : "s"} done · {person.items.map((item) => `${item.title} ×${item.count}`).join(", ")}</Text></View>
+        <Text style={styles.rowValue}>{exactMoney(person.earned, state.household.currency)}</Text>
+        <Pressable style={styles.secondarySmall} accessibilityLabel={`Mark ${person.name}'s ${exactMoney(person.earned, state.household.currency)} as paid`} onPress={() => {
+          const paidBefore = state.calendar.allowancePaid?.[person.key];
+          void onSave(markAllowancePaid(state, person.key, person.name, exactMoney(person.earned, state.household.currency), localDateKey()));
+          offerUndo(`Marked ${person.name}'s ${exactMoney(person.earned, state.household.currency)} as paid.`, (current) => { const paid = { ...(current.calendar.allowancePaid || {}) }; if (paidBefore) paid[person.key] = paidBefore; else delete paid[person.key]; return { ...current, calendar: { ...current.calendar, allowancePaid: paid }, household: { ...current.household, activity: (current.household.activity || []).slice(1) } }; });
+        }}><Text style={styles.secondaryButtonText}>Paid</Text></Pressable>
+      </View>);
+    })()}
+  </Card> : null}<Card><Text style={styles.cardTitle}>Chore rotation</Text>{state.calendar.chores.map((item, index) => {
     if (!matchesOwnerFilter(item, filterOwner)) return null;
     const occurrence = currentChoreOccurrenceDate(item);
     const assignees = effectiveAssignees(item);
@@ -2348,7 +2402,7 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
 
   const renderNote = (note: Note) => {
     if (editingId === note.id) {
-      return <View key={note.id} style={[styles.note, { backgroundColor: editColor || colors.surface }]}>
+      return <View key={note.id} style={[styles.note, { backgroundColor: noteBackground(editColor) }]}>
         <TextInput style={styles.input} value={editTitle} onChangeText={setEditTitle} placeholder="Title" />
         <TextInput style={[styles.input, styles.multilineInput]} value={editBody} onChangeText={setEditBody} placeholder="Note" multiline />
         {renderColorChips(editColor, setEditColor)}
@@ -2377,7 +2431,7 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
           {showBoxes ? <Ionicons name={item.done ? "checkbox" : "square-outline"} size={24} color={item.done ? colors.green : colors.muted} /> : <Text style={styles.checkText}>•</Text>}
           <Text style={[styles.checkText, item.done && showBoxes && styles.done]}>{item.text}</Text>
         </Pressable>;
-    return <View key={note.id} style={[styles.note, { backgroundColor: note.color || colors.surface }]}>
+    return <View key={note.id} style={[styles.note, { backgroundColor: noteBackground(note.color) }]}>
       <View style={styles.noteHeader}>
         <Pressable style={styles.rowCopy} onPress={() => (inTrash ? undefined : startEdit(note))}><Text style={styles.noteTitle}>{note.title || "Untitled note"}</Text></Pressable>
         {inTrash ? null : <>
@@ -4174,6 +4228,23 @@ function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void 
   const flowSelection = flowSelectedKey ? resolveFlowSelection(flow, flowSelectedKey) : null;
   const flowTransactions = flowSelection ? transactionsForLines(state.transactions, flowSelection.lineIds, monthKeys) : [];
   const flowPercent = (value: number) => `${Math.round((value / flowTotal) * 100)}%`;
+  // Year in review: this year from December, otherwise the year just finished; shown whenever the scope is a whole year.
+  const reviewYear = yearReviewDefaultYear(today());
+  const reviewData = scopeType === "year" ? (() => {
+    const year = Number(scopeYear) || new Date().getFullYear();
+    const keys = monthKeysForScope({ type: "year", year }, currentMonth);
+    const priorOfYear = priorYearMonthKeys(keys);
+    const todayKey = today();
+    const yearEnd = `${year}-12-31` < todayKey ? `${year}-12-31` : todayKey;
+    const income = (monthKey: string) => paycheckIncomeForMonth(state, monthKey);
+    return yearReview({
+      year, months: cashFlowByMonth(state.transactions, keys, income, state.accounts), priorMonths: cashFlowByMonth(state.transactions, priorOfYear, income, state.accounts),
+      categories: reportCategoriesForScope(state.budget.categories, state.transactions, keys), priorCategories: reportCategoriesForScope(state.budget.categories, state.transactions, priorOfYear),
+      netWorth: { start: computeNetWorthAtDate(state, `${year - 1}-12-31`), end: computeNetWorthAtDate(state, yearEnd) },
+      repeating: repeatingCharges(state.transactions, todayKey).map((item) => ({ payee: item.payee, perYear: item.perYear }))
+    });
+  })() : null;
+  const arrow = (value: number | null, year: number, upGood: boolean) => value === null ? "" : `${value >= 0 ? "▲" : "▼"} ${Math.abs(value)}% vs ${year - 1}`;
 
   return <Page>
     <SubScreenHeader title="Reports" onBack={onBack} />
@@ -4185,6 +4256,7 @@ function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void 
           <Text style={[styles.choiceText, scopeType === type && styles.choiceTextActive]}>{type === "month" ? "Month" : type === "range" ? "Range" : "Year"}</Text>
         </Pressable>)}
       </View>
+      <Pressable style={styles.secondarySmall} onPress={() => { setScopeType("year"); setScopeYear(String(reviewYear)); }}><Text style={styles.secondaryButtonText}>Year in review ({reviewYear})</Text></Pressable>
       {scopeType === "month" ? <><Text style={styles.label}>Month (YYYY-MM)</Text><TextInput style={styles.input} value={scopeMonth} onChangeText={setScopeMonth} placeholder="2026-07" /></>
         : scopeType === "range" ? <>
           <Text style={styles.label}>Start (YYYY-MM-DD)</Text><TextInput style={styles.input} value={rangeStart} onChangeText={setRangeStart} placeholder="2026-01-01" />
@@ -4192,6 +4264,30 @@ function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void 
         </>
         : <><Text style={styles.label}>Year</Text><TextInput style={styles.input} value={scopeYear} onChangeText={setScopeYear} placeholder="2026" keyboardType="number-pad" /></>}
     </Card>
+
+    {reviewData ? <Card>
+      <Text style={styles.label}>YEAR IN REVIEW</Text>
+      <Text style={styles.cardTitle}>{reviewData.year}</Text>
+      {reviewData.empty ? <Text style={styles.muted}>There is no income or spending recorded for {reviewData.year} yet.</Text> : <>
+        <View style={styles.metricGrid}>
+          <View style={styles.metric}><Text style={styles.label}>INCOME</Text><Text style={styles.rowValue}>{money(reviewData.income, currency)}</Text><Text style={styles.rowDetail}>{arrow(reviewData.incomeChange, reviewData.year, true)}</Text></View>
+          <View style={styles.metric}><Text style={styles.label}>SPENT</Text><Text style={styles.rowValue}>{money(reviewData.spending, currency)}</Text><Text style={styles.rowDetail}>{arrow(reviewData.spendingChange, reviewData.year, false)}</Text></View>
+          <View style={styles.metric}><Text style={styles.label}>SAVED</Text><Text style={styles.rowValue}>{money(reviewData.saved, currency)}</Text><Text style={styles.rowDetail}>{reviewData.savingsRate !== null ? `${reviewData.savingsRate}% of income` : ""}</Text></View>
+          {reviewData.netWorth ? <View style={styles.metric}><Text style={styles.label}>NET WORTH</Text><Text style={styles.rowValue}>{reviewData.netWorth.change >= 0 ? "+" : "-"}{money(Math.abs(reviewData.netWorth.change), currency)}</Text><Text style={styles.rowDetail}>{money(reviewData.netWorth.start, currency)} to {money(reviewData.netWorth.end, currency)}</Text></View> : null}
+        </View>
+        <Text style={styles.rowDetail}>You brought in {money(reviewData.income, currency)} and spent {money(reviewData.spending, currency)}, which left {money(reviewData.saved, currency)}{reviewData.savingsRate !== null ? ` (${reviewData.savingsRate}% of what came in)` : ""}.</Text>
+        {reviewData.biggestRise ? <Text style={styles.rowDetail}>{reviewData.biggestRise.name} grew the most, up {money(reviewData.biggestRise.delta, currency)} on {reviewData.year - 1}.</Text> : null}
+        {reviewData.biggestDrop ? <Text style={styles.rowDetail}>{reviewData.biggestDrop.name} came down the most, by {money(Math.abs(reviewData.biggestDrop.delta), currency)}.</Text> : null}
+        {reviewData.priciestMonth ? <Text style={styles.rowDetail}>{formatMonthLabel(reviewData.priciestMonth.month).split(" ")[0]} was your costliest month ({money(reviewData.priciestMonth.value, currency)}){reviewData.lightestMonth ? ` and ${formatMonthLabel(reviewData.lightestMonth.month).split(" ")[0]} your lightest (${money(reviewData.lightestMonth.value, currency)})` : ""}.</Text> : null}
+        {reviewData.repeating.yearly > 0 ? <Text style={styles.rowDetail}>Charges that repeat add up to about {money(reviewData.repeating.yearly, currency)} a year{reviewData.repeating.top.length ? `, the biggest being ${reviewData.repeating.top.map((item) => item.payee).join(", ")}` : ""}.</Text> : null}
+        <Text style={[styles.label, { marginTop: 12 }]}>WHERE IT WENT</Text>
+        {reviewData.top.map((item) => <View key={item.name} style={styles.row}>
+          <View style={styles.rowCopy}><Text style={styles.rowTitle}>{item.name}</Text><Text style={styles.rowDetail}>{item.share}%{item.change === null ? "" : ` · ${item.change >= 0 ? "▲" : "▼"} ${Math.abs(item.change)}% vs ${reviewData.year - 1}`}</Text></View>
+          <Text style={styles.rowValue}>{money(item.value, currency)}</Text>
+        </View>)}
+        {reviewData.monthsWithData < 12 ? <Text style={styles.muted}>Based on the {reviewData.monthsWithData} month{reviewData.monthsWithData === 1 ? "" : "s"} of {reviewData.year} that have data.</Text> : null}
+      </>}
+    </Card> : null}
 
     <Card>
       <Text style={styles.cardTitle}>Category report</Text>
@@ -5503,11 +5599,13 @@ function ForecastScreen({ state, onSave, onBack }: { state: HouseholdState; onSa
   const history = forecastSavingFromHistory(months);
   const start = forecastStart(state.goals?.netWorth?.assets, state.goals?.netWorth?.liabilities, state.goals?.debts, assetValue);
   const thisYear = Number(todayKey.slice(0, 4)) + (Number(todayKey.slice(5, 7)) > 6 ? 1 : 0);
+  // 401(k)/ESPP money taken from the payslips, used for the second box unless a figure was typed.
+  const fromPayslips = payslipSavingPerMonth(state.paychecks || [], todayKey);
   // The chance figure runs 500 histories per plan, so it is only worked out again when something it depends on changes.
-  const key = JSON.stringify([meta, history.amount, start, thisYear]);
+  const key = JSON.stringify([meta, history.amount, start, thisYear, fromPayslips]);
   const { a, b } = useMemo(() => {
     const run = (plan: ForecastPlan) => {
-      const inputs = { start, settings: meta, monthlySaving: plan.monthlySaving ?? history.amount ?? 0, paycheckSaving: plan.paycheckSaving, thisYear, events: plan.events };
+      const inputs = { start, settings: meta, monthlySaving: plan.monthlySaving ?? history.amount ?? 0, paycheckSaving: plan.paycheckSaving || fromPayslips, thisYear, events: plan.events };
       return { plan, ...runForecast(inputs), chance: forecastChance(inputs) };
     };
     return { a: run(meta), b: meta.planB ? run(meta.planB) : null };
@@ -5552,7 +5650,8 @@ function ForecastScreen({ state, onSave, onBack }: { state: HouseholdState; onSa
       {planPills}
       <CommitField signed label="Saved each month" value={plan.monthlySaving === null ? "" : String(plan.monthlySaving)} placeholder={String(history.amount ?? 0)} onCommit={(next) => update((_settings, edited) => { edited.monthlySaving = next.trim() === "" ? null : Number(next); })} />
       <Text style={styles.muted}>{history.amount === null ? "There are not yet three months with both income and spending, so type what you save." : `Your last ${history.months} months averaged ${money(history.amount, currency)}.`}</Text>
-      <CommitField label="Also saved from your paycheck (401k and the like)" value={plan.paycheckSaving ? String(plan.paycheckSaving) : ""} placeholder="0" onCommit={(next) => update((_settings, edited) => { edited.paycheckSaving = Number(next) || 0; })} />
+      <CommitField label="Also saved from your paycheck (401k and the like)" value={plan.paycheckSaving ? String(plan.paycheckSaving) : ""} placeholder={String(fromPayslips || 0)} onCommit={(next) => update((_settings, edited) => { edited.paycheckSaving = Number(next) || 0; })} />
+      {fromPayslips && !plan.paycheckSaving ? <Text style={styles.muted}>Filled from the 401(k) and ESPP contributions on your paychecks: {money(fromPayslips, state.household.currency)} a month. Type a figure to use your own.</Text> : null}
       <CommitField signed label="Investment growth % a year" value={String(meta.returnRate)} onCommit={(next) => update((settings) => { settings.returnRate = Number(next); })} />
       <CommitField label="Inflation % a year" value={String(meta.inflation)} onCommit={(next) => update((settings) => { settings.inflation = Number(next); })} />
       <CommitField label="Years to look ahead" value={String(meta.years)} onCommit={(next) => update((settings) => { settings.years = Number(next); })} />
@@ -5586,6 +5685,14 @@ function ForecastScreen({ state, onSave, onBack }: { state: HouseholdState; onSa
 }
 
 function Bills({ state, onSave, onBack, onOpenBudget }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void>; onBack: () => void; onOpenBudget: () => void }) {
+  // "Not a bill": the line stays in the budget but is no longer listed as a bill; Undo restores its due day and recurring-bill setting.
+  const notABill = (lineId: string, name: string) => {
+    const line = state.budget.categories.flatMap((category) => category.lines).find((item) => item.id === lineId);
+    if (!line) return;
+    const before = { dueDay: line.dueDay ?? null, enabled: Boolean(line.recurringBill?.enabled) };
+    void onSave(markNotABill(state, lineId));
+    offerUndo(`${name} is no longer listed as a bill.`, (current) => ({ ...current, budget: { ...current.budget, categories: current.budget.categories.map((category) => ({ ...category, lines: category.lines.map((item) => item.id !== lineId ? item : { ...item, dueDay: before.dueDay, ...(item.recurringBill ? { recurringBill: { ...item.recurringBill, enabled: before.enabled } } : {}) }) })) } }));
+  };
   const currency = state.household.currency;
   const today = new Date().getDate();
   const [filter, setFilter] = useState<"all" | "due" | "overdue">("all");
@@ -5613,9 +5720,10 @@ function Bills({ state, onSave, onBack, onOpenBudget }: { state: HouseholdState;
           <Text style={[styles.choiceText, filter === value && styles.choiceTextActive]}>{label}</Text>
         </Pressable>)}
       </View>
-      {filtered.length ? filtered.map((bill) => <Row key={bill.id} title={bill.name}
-        detail={`${bill.category} · Due day ${bill.dueDay}${bill.paid ? " · Paid" : bill.dueDay < today ? " · Overdue" : ""}`}
-        value={money(bill.planned, currency)} />) : <Text style={styles.muted}>No bills match this filter.</Text>}
+      {filtered.length ? filtered.map((bill) => <View key={bill.id}>
+        <Row title={bill.name} detail={`${bill.category} · Due day ${bill.dueDay}${bill.paid ? " · Paid" : bill.dueDay < today ? " · Overdue" : ""}`} value={money(bill.planned, currency)} />
+        <Pressable accessibilityLabel={`${bill.name} is not a bill`} style={styles.secondarySmall} onPress={() => notABill(bill.id, bill.name)}><Text style={styles.secondaryButtonText}>Not a bill</Text></Pressable>
+      </View>) : <Text style={styles.muted}>No bills match this filter.</Text>}
     </Card>
     <RepeatingChargesCard state={state} onSave={onSave} />
     <Card>
@@ -5871,16 +5979,16 @@ function Row({ title, detail, value, badge }: { title: string; detail: string; v
 
 export default function App() { return <SafeAreaProvider><AppContent /></SafeAreaProvider>; }
 
-const styles = StyleSheet.create({
+const buildStyles = () => StyleSheet.create({
   app: { flex: 1, backgroundColor: colors.background }, centered: { flex: 1, alignItems: "center", justifyContent: "center", backgroundColor: colors.background },
   header: { height: 68, paddingHorizontal: 20, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border, flexDirection: "row", alignItems: "center", justifyContent: "space-between" }, brand: { fontSize: 22, fontWeight: "800", color: colors.text }, household: { marginTop: 2, color: colors.muted, fontSize: 13 }, saved: { flexDirection: "row", gap: 5, alignItems: "center" }, savedText: { color: colors.green, fontWeight: "700" },
   headerActions: { flexDirection: "row", alignItems: "center", gap: 14 }, headerIcon: { padding: 4 },
   searchBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: colors.border, backgroundColor: colors.surface }, searchInput: { flex: 1, fontSize: 16, color: colors.text, paddingVertical: 8 }, searchClose: { color: colors.green, fontWeight: "700" },
   searchResult: { backgroundColor: colors.surface, borderRadius: 10, borderWidth: 1, borderColor: colors.border, padding: 12, gap: 3 }, searchResultTitle: { fontWeight: "700", color: colors.text, fontSize: 15 },
   onboardingBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.45)", justifyContent: "center", padding: 24 }, onboardingActions: { flexDirection: "row", gap: 8 }, onboardingAction: { flex: 1 }, onboardingCard: { backgroundColor: colors.surface, borderRadius: 16, padding: 20, gap: 12 },
-  undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: colors.text, paddingHorizontal: 16, paddingVertical: 10 }, undoText: { color: "#fff", flex: 1, fontWeight: "600" }, undoAction: { color: "#9ee7c4", fontWeight: "800", fontSize: 15 },
-  notice: { backgroundColor: "#e8f6ef", padding: 10 }, noticeText: { color: colors.green, textAlign: "center", fontWeight: "700" },
-  error: { backgroundColor: "#fff0f0", padding: 10 }, errorText: { color: colors.coral, textAlign: "center", fontWeight: "700" }, page: { flex: 1 }, content: { padding: 18, paddingBottom: 32, gap: 14 },
+  undoBar: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12, backgroundColor: colors.navySoft, paddingHorizontal: 16, paddingVertical: 10 }, undoText: { color: "#fff", flex: 1, fontWeight: "600" }, undoAction: { color: "#9ee7c4", fontWeight: "800", fontSize: 15 },
+  notice: { backgroundColor: colors.noticeSoft, padding: 10 }, noticeText: { color: colors.green, textAlign: "center", fontWeight: "700" },
+  error: { backgroundColor: colors.dangerSoft, padding: 10 }, errorText: { color: colors.coral, textAlign: "center", fontWeight: "700" }, page: { flex: 1 }, content: { padding: 18, paddingBottom: 32, gap: 14 },
   titleBlock: { marginBottom: 2 }, eyebrow: { color: colors.muted, fontWeight: "800", fontSize: 12 }, title: { marginTop: 3, color: colors.text, fontWeight: "800", fontSize: 30 },
   card: { backgroundColor: colors.surface, borderRadius: 8, borderWidth: 1, borderColor: colors.border, padding: 16 }, cardTitle: { color: colors.text, fontWeight: "800", fontSize: 18 }, muted: { color: colors.muted, marginTop: 5 }, heroValue: { color: colors.green, fontSize: 32, fontWeight: "800", marginTop: 8 },
   metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 }, metric: { width: "48%", minHeight: 96, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderTopWidth: 4, borderRadius: 8, padding: 13 }, metricLabel: { color: colors.muted, fontSize: 12, fontWeight: "800", textTransform: "uppercase" }, metricValue: { color: colors.text, fontWeight: "800", fontSize: 22, marginTop: 8 },
@@ -5891,7 +5999,7 @@ const styles = StyleSheet.create({
   reminderPhotoPreview: { width: "100%", height: 180, borderRadius: 8, marginVertical: 8, backgroundColor: colors.panel },
   journalPhotoRow: { marginTop: 10 }, journalPhoto: { width: 72, height: 72, borderRadius: 8, marginRight: 8 },
   multilineInput: { height: 90, textAlignVertical: "top", paddingTop: 12 },
-  householdRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border }, dangerButton: { alignItems: "center", padding: 15, borderRadius: 8, backgroundColor: "#fff0f0", borderWidth: 1, borderColor: "#ffd6d6" }, dangerText: { color: colors.coral, fontWeight: "800" },
+  householdRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: colors.border }, dangerButton: { alignItems: "center", padding: 15, borderRadius: 8, backgroundColor: colors.dangerSoft, borderWidth: 1, borderColor: "#ffd6d6" }, dangerText: { color: colors.coral, fontWeight: "800" },
   choiceRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 8 }, choice: { paddingHorizontal: 12, paddingVertical: 9, borderRadius: 7, borderWidth: 1, borderColor: colors.border, backgroundColor: colors.surface }, choiceActive: { backgroundColor: colors.green, borderColor: colors.green }, choiceText: { color: colors.text, fontWeight: "700" }, choiceTextActive: { color: "white" }, recipeChoice: { padding: 11, borderWidth: 1, borderColor: colors.border, borderRadius: 7, marginTop: 7 }, actionRow: { flexDirection: "row", gap: 8, marginBottom: 8 }, accountHoldingsBlock: { paddingBottom: 8, gap: 6 }, secondarySmall: { flex: 1, minHeight: 44, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7 }, primarySmall: { flex: 1, minHeight: 44, paddingHorizontal: 12, alignItems: "center", justifyContent: "center", borderRadius: 7, backgroundColor: colors.green }, successText: { color: colors.green, fontWeight: "700", marginVertical: 7 },
   dayNavRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 8, paddingVertical: 8 }, dayNavLabel: { flex: 1, alignItems: "center" }, planStepperButton: { minHeight: 44, minWidth: 52, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: colors.border, borderRadius: 7 }, planTaskBlock: { paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border }, subtaskList: { marginLeft: 8, marginBottom: 8 },
   documentsBreadcrumbRow: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", paddingVertical: 6 }, documentsBreadcrumbItem: { flexDirection: "row", alignItems: "center" }, documentsBreadcrumbText: { color: colors.muted, fontWeight: "700" }, documentsBreadcrumbActive: { color: colors.text },
@@ -5900,7 +6008,7 @@ const styles = StyleSheet.create({
   assistantBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.35)" },
   assistantSheet: { maxHeight: "85%", backgroundColor: colors.surface, borderTopLeftRadius: 18, borderTopRightRadius: 18, padding: 16, gap: 8 },
   tabBar: { minHeight: 64, paddingTop: 7, flexDirection: "row", backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.border }, tab: { flex: 1, alignItems: "center", gap: 3 }, tabText: { color: colors.muted, fontSize: 10, fontWeight: "700" }, tabTextActive: { color: colors.green },
-  authPage: { flex: 1, backgroundColor: colors.navy }, authInner: { flex: 1, paddingHorizontal: 24, justifyContent: "center" }, logo: { width: 52, height: 52, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "#43d6a5" }, logoText: { color: colors.navy, fontSize: 28, fontWeight: "900" }, authTitle: { color: "white", fontSize: 34, lineHeight: 40, fontWeight: "800", marginTop: 22, maxWidth: 340 }, authCopy: { color: "#c2cce0", lineHeight: 22, marginTop: 10, marginBottom: 25 }, authCard: { backgroundColor: "white", borderRadius: 8, padding: 18, gap: 9 }, label: { color: colors.text, fontWeight: "700", marginTop: 3 }, input: { height: 50, borderWidth: 1, borderColor: colors.border, borderRadius: 7, paddingHorizontal: 13, fontSize: 16, color: colors.text, backgroundColor: "#f8fafc" }, formError: { color: colors.coral, marginVertical: 3 }, primaryButton: { height: 52, alignItems: "center", justifyContent: "center", backgroundColor: colors.green, borderRadius: 7, marginTop: 6 }, primaryButtonText: { color: "white", fontSize: 16, fontWeight: "800" }, secondaryButton: { height: 48, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: colors.border }, secondaryButtonText: { color: colors.text, fontWeight: "800" },
+  authPage: { flex: 1, backgroundColor: colors.navy }, authInner: { flex: 1, paddingHorizontal: 24, justifyContent: "center" }, logo: { width: 52, height: 52, borderRadius: 8, alignItems: "center", justifyContent: "center", backgroundColor: "#43d6a5" }, logoText: { color: colors.navy, fontSize: 28, fontWeight: "900" }, authTitle: { color: "white", fontSize: 34, lineHeight: 40, fontWeight: "800", marginTop: 22, maxWidth: 340 }, authCopy: { color: "#c2cce0", lineHeight: 22, marginTop: 10, marginBottom: 25 }, authCard: { backgroundColor: "white", borderRadius: 8, padding: 18, gap: 9 }, label: { color: colors.text, fontWeight: "700", marginTop: 3 }, input: { height: 50, borderWidth: 1, borderColor: colors.border, borderRadius: 7, paddingHorizontal: 13, fontSize: 16, color: colors.text, backgroundColor: colors.input }, formError: { color: colors.coral, marginVertical: 3 }, primaryButton: { height: 52, alignItems: "center", justifyContent: "center", backgroundColor: colors.green, borderRadius: 7, marginTop: 6 }, primaryButtonText: { color: "white", fontSize: 16, fontWeight: "800" }, secondaryButton: { height: 48, alignItems: "center", justifyContent: "center", borderRadius: 7, borderWidth: 1, borderColor: colors.border }, secondaryButtonText: { color: colors.text, fontWeight: "800" },
   subScreenHeader: { flexDirection: "row", alignItems: "center", gap: 12, marginBottom: 4 }, subScreenBack: { minHeight: 44, minWidth: 44, alignItems: "center", justifyContent: "center" },
   flowBar: { flexDirection: "row", height: 22, borderRadius: 11, overflow: "hidden", marginVertical: 12, backgroundColor: colors.panel }, flowDot: { width: 12, height: 12, borderRadius: 6 }, flowChildRow: { marginLeft: 22, minHeight: 52 }, flowChildActive: { backgroundColor: colors.panel },
   tagChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, backgroundColor: colors.greenSoft }, tagChipText: { color: colors.green, fontWeight: "700", fontSize: 13 }, tagInput: { minWidth: 96, paddingHorizontal: 10, paddingVertical: 6, borderRadius: 14, borderWidth: 1, borderColor: colors.border, color: colors.text, fontSize: 13 },
@@ -5909,3 +6017,5 @@ const styles = StyleSheet.create({
   cashFlowChart: { flexDirection: "row", alignItems: "flex-end", justifyContent: "space-around", height: 120, marginTop: 10 }, cashFlowColumn: { alignItems: "center", gap: 6 }, cashFlowBars: { flexDirection: "row", alignItems: "flex-end", gap: 3, height: 100 }, cashFlowBar: { width: 12, borderRadius: 3 }, cashFlowLabel: { color: colors.muted, fontSize: 11, fontWeight: "700" }, cashFlowLegendItem: { flexDirection: "row", alignItems: "center", gap: 6 },
   progressTrack: { height: 8, borderRadius: 4, backgroundColor: colors.border, overflow: "hidden", marginTop: 8 }, progressFill: { height: 8, borderRadius: 4, backgroundColor: colors.green }
 });
+// Rebuilt by applyColorTheme() when the appearance changes; every screen reads it at render time.
+let styles = buildStyles();

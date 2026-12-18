@@ -334,6 +334,55 @@ export function repeatingCharges(transactions: Transaction[], today: string): Re
   return found.sort((a, b) => Number(Boolean(b.rise)) - Number(Boolean(a.rise)) || b.perYear - a.perYear);
 }
 
+export type OddCharge = { id: string; kind: "big" | "new"; payee: string; amount: number; date: string; usual: number; key: string };
+
+// Charges in the last `days` days worth a second look (web: oddCharges in lib/recurring-charges.js). "big": a payee seen at least four times
+// before whose newest charge is 2.5 times its usual (median) amount, $50 or more above it and a quarter above anything it ever charged.
+// "new": a monthly charge whose third payment just landed. `reviewed` holds ids marked "That's fine".
+export function oddCharges(transactions: Transaction[], today: string, reviewed: string[] = [], days = 14): OddCharge[] {
+  const since = new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10);
+  const skip = new Set(reviewed);
+  const groups = new Map<string, Charge[]>();
+  transactions.forEach((row) => {
+    const amount = Number(row.amount);
+    if (!(amount > 0) || row.notSpending || !row.date || row.date > today || NOT_A_CHARGE.test(String(row.payee || ""))) return;
+    const key = payeeKey(String(row.payee || ""));
+    if (!key) return;
+    const list = groups.get(key) || [];
+    list.push({ date: row.date, amount, payee: String(row.payee) });
+    groups.set(key, list);
+  });
+  const found: OddCharge[] = [];
+  groups.forEach((rows, key) => {
+    rows.sort((a, b) => a.date.localeCompare(b.date));
+    const charges = rows.reduce<Charge[]>((list, row) => {
+      const last = list[list.length - 1];
+      if (last && last.date === row.date) last.amount += row.amount;
+      else list.push({ ...row });
+      return list;
+    }, []);
+    const latest = charges[charges.length - 1];
+    if (!latest || latest.date < since) return;
+    const id = `${key}:${latest.date}`;
+    if (skip.has(id)) return;
+    const before = charges.slice(0, -1);
+    if (before.length >= 4) {
+      const usual = median(before.map((charge) => charge.amount));
+      const highest = Math.max(...before.map((charge) => charge.amount));
+      if (latest.amount >= usual * 2.5 && latest.amount - usual >= 50 && latest.amount > highest * 1.25) {
+        found.push({ id, kind: "big", payee: latest.payee, amount: latest.amount, date: latest.date, usual, key });
+        return;
+      }
+    }
+    const monthly = CADENCES[0] as (typeof CADENCES)[number];
+    if (charges.length === monthly.needs) {
+      const gaps = charges.slice(1).map((charge, index) => daysBetween(charges[index]?.date ?? charge.date, charge.date));
+      if (gaps.every((gap) => gap >= monthly.low && gap <= monthly.high)) found.push({ id, kind: "new", payee: latest.payee, amount: latest.amount, date: latest.date, usual: charges[0]?.amount ?? latest.amount, key });
+    }
+  });
+  return found.sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount);
+}
+
 // ---- Documents about to expire (web: lib/expiry.js) ----
 export function expiringDocuments<D extends { id: string; name: string; expiryDate?: string | null; status?: string }>(documents: D[] | undefined, today: string) {
   return (documents || [])

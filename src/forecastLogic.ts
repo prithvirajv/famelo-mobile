@@ -196,3 +196,16 @@ export function forecastChance(inputs: ForecastInputs, trials = FORECAST_TRIALS,
   ends.sort((a, b) => a - b);
   return { percent: Math.round((lasted / trials) * 100), low: ends[Math.floor(trials * 0.1)] ?? 0, middle: ends[Math.floor(trials * 0.5)] ?? 0, high: ends[Math.floor(trials * 0.9)] ?? 0 };
 }
+
+// What the paychecks' payslip contributions (401(k), ESPP) add up to each month (web: payslipSavingPerMonth in lib/forecast.js): repeating paychecks
+// that have not ended, weekly 52 a year, every two weeks 26, monthly 12. The forecast uses it unless a figure was typed.
+export function payslipSavingPerMonth(paychecks: Array<{ recurrence?: string; endDate?: string; contributions?: Array<{ amount?: number }> }>, todayKey: string): number {
+  const perYear: Record<string, number> = { weekly: 52, biweekly: 26, monthly: 12 };
+  let yearly = 0;
+  (paychecks || []).forEach((paycheck) => {
+    const times = perYear[paycheck.recurrence || "once"];
+    if (!times || (paycheck.endDate && paycheck.endDate < todayKey)) return;
+    (paycheck.contributions || []).forEach((item) => { yearly += Math.max(0, Number(item.amount) || 0) * times; });
+  });
+  return Math.round((yearly / 12) * 100) / 100;
+}

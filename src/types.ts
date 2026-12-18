@@ -43,6 +43,8 @@ export type ChoreRecurrence = "once" | "weekly" | "biweekly" | "triweekly" | "mo
 // completedBy is a map { "YYYY-MM-DD": [assignee keys] } (web's shape). Fields beyond the first group are
 // written by web and preserved untouched on every mobile edit (all edits spread the existing chore).
 export type Chore = {
+  // Allowance (web): earned by each assignee every time they mark the chore done.
+  reward?: number;
   id?: string; title: string; assignee: string; assigneeName?: string; cadence: string; nextDue: string; startDate?: string;
   recurrence?: ChoreRecurrence; completedBy?: Record<string, string[]>;
   endDate?: string; time?: string; location?: string; assignees?: EventAssignee[]; notifyAt?: string;
@@ -176,12 +178,12 @@ export type HouseholdState = {
   salaryDetectionIgnored?: string[];
   paycheckOccurrences?: PaycheckOccurrence[];
   recurringExpenses: RecurringExpense[];
-  calendar: { events: CalendarEvent[]; chores: Chore[] };
+  calendar: { events: CalendarEvent[]; chores: Chore[]; allowancePaid?: Record<string, string> };
   notes: { entries: Note[] };
   decisions: Decision[];
   meals: { recipes: Recipe[]; plannedWeek: PlannedMeal[]; savedWeeks?: string[]; nutritionGoals?: { calories: number; protein: number }; selectedWeekByMonth?: Record<string, number>; feedback?: string; groceryEstimate?: number };
   // forecast, cashOutlook and hiddenRepeating are the choices behind Forecast and the cash outlook, shared with web.
-  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
+  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; reviewedCharges?: string[]; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
   ious: Iou[];
   friends?: Friend[];
   accounts: Account[];
