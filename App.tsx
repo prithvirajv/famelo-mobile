@@ -77,6 +77,8 @@ import { NOTIFICATION_ALERTS, notificationChannelsFor, notificationsSummary, set
 import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, billSuggestions, expiringDocuments, expiryWhen } from "./src/outlookLogic";
 import { taxTagSummary, taxSheetRows, csvText } from "./src/taxSheetLogic";
+import * as LocalAuthentication from "expo-local-authentication";
+import { shouldLockOnReturn, lockUnavailableReason, parseAppLockSetting, APP_LOCK_STORAGE_KEY } from "./src/appLockLogic";
 import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance, payslipSavingPerMonth } from "./src/forecastLogic";
 import type { ForecastEventKind, ForecastPlan, ForecastSettings } from "./src/forecastLogic";
 import { noteLinkedImages, imageContentType, photoFileName } from "./src/notePhotosLogic";
@@ -160,6 +162,38 @@ function AppContent() {
   if (themeIsDark() !== wantDark) { applyTheme(wantDark); styles = buildStyles(); }
   useEffect(() => { void AsyncStorage.getItem("famelo-theme-mode").then((value) => { if (value === "dark" || value === "system" || value === "light") setThemeMode(value); }).catch(() => undefined); }, []);
   const changeThemeMode = (mode: ThemeMode) => { setThemeMode(mode); void AsyncStorage.setItem("famelo-theme-mode", mode).catch(() => undefined); };
+  // App lock (src/appLockLogic.ts): opt-in, kept on this phone. When on, the app opens locked and locks again after a minute or more in the background;
+  // the lock screen asks the phone for Face ID, a fingerprint or the screen passcode.
+  const [appLock, setAppLock] = useState({ on: false, locked: false });
+  const appLockOnRef = useRef(false);
+  const leftAt = useRef<number | null>(null);
+  useEffect(() => {
+    void AsyncStorage.getItem(APP_LOCK_STORAGE_KEY).then((value) => {
+      const on = parseAppLockSetting(value);
+      appLockOnRef.current = on;
+      setAppLock({ on, locked: on });
+    }).catch(() => undefined);
+    const subscription = AppState.addEventListener("change", (nextState) => {
+      if (nextState === "background") { leftAt.current = Date.now(); return; }
+      if (nextState !== "active") return;
+      if (shouldLockOnReturn(appLockOnRef.current, leftAt.current, Date.now())) setAppLock((current) => ({ ...current, locked: true }));
+      leftAt.current = null;
+    });
+    return () => subscription.remove();
+  }, []);
+  const changeAppLock = async (next: boolean): Promise<string> => {
+    if (next) {
+      const reason = lockUnavailableReason({ hasHardware: await LocalAuthentication.hasHardwareAsync(), enrolled: await LocalAuthentication.isEnrolledAsync() });
+      if (reason) return reason;
+      // Prove it works before relying on it, so nobody is locked out by a setting that cannot be satisfied.
+      const check = await LocalAuthentication.authenticateAsync({ promptMessage: "Confirm to turn on the app lock" });
+      if (!check.success) return "The app lock was not turned on.";
+    }
+    appLockOnRef.current = next;
+    setAppLock({ on: next, locked: false });
+    await AsyncStorage.setItem(APP_LOCK_STORAGE_KEY, next ? "on" : "off").catch(() => undefined);
+    return "";
+  };
   const [removalRequest, setRemovalRequest] = useState<RemovalRequest | null>(null);
   useEffect(() => { requestRemovalReason = setRemovalRequest; return () => { requestRemovalReason = null; }; }, []);
   const [undoBar, setUndoBar] = useState<{ message: string; restore: (current: HouseholdState) => HouseholdState } | null>(null);
@@ -297,7 +331,7 @@ function AppContent() {
     : subScreen === "prices" ? <PricesScreen currency={state.household.currency} onBack={() => setSubScreen(null)} />
     : subScreen === "investments" ? <InvestmentsScreen state={state} onBack={() => setSubScreen(null)} />
     : subScreen === "forecast" ? <ForecastScreen state={state} onSave={save} onBack={() => setSubScreen(null)} />
-    : subScreen === "profile" ? <ProfileScreen user={user} onUserChange={setUser} plans={activePrivateData.plans} onSavePlans={savePlans} themeMode={themeMode} onThemeChange={changeThemeMode} onBack={() => setSubScreen(null)} />
+    : subScreen === "profile" ? <ProfileScreen user={user} onUserChange={setUser} plans={activePrivateData.plans} onSavePlans={savePlans} themeMode={themeMode} onThemeChange={changeThemeMode} appLockOn={appLock.on} onAppLockChange={changeAppLock} onBack={() => setSubScreen(null)} />
     : subScreen === "sharing" ? <SharingScreen state={state} access={access} onSave={save} onRefreshAccess={async () => { try { setAccess(await api.householdAccess()); } catch { /* keep the last list */ } }} onBack={() => setSubScreen(null)} />
     : subScreen === "recipes" ? <Recipes state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "decisions" ? <Decisions state={state} user={user} onSave={save} onBack={() => setSubScreen(null)} />
@@ -355,6 +389,8 @@ function AppContent() {
       }} />
     <RemovalReasonModal request={removalRequest} paychecks={state.paychecks || []} transactions={state.transactions} customReasons={state.removalReasons || []} currency={state.household.currency} onSave={save} onClose={() => setRemovalRequest(null)} />
     {state ? <AssistantSheet state={state} onSave={save} bottomOffset={Math.max(insets.bottom, 8) + 64 + 12} /> : null}
+    <LockScreen visible={appLock.locked} onUnlock={() => setAppLock((current) => ({ ...current, locked: false }))}
+      onSignOut={async () => { setAppLock((current) => ({ ...current, locked: false })); await api.signOut(); setUser(null); setState(null); }} />
     <View style={[styles.tabBar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
       {tabs.map((item) => <Pressable key={item.id} accessibilityRole="tab" accessibilityState={{ selected: tab === item.id }} style={styles.tab} onPress={() => setTab(item.id)}>
         <Ionicons name={item.icon} size={23} color={tab === item.id ? colors.green : colors.muted} />
@@ -447,8 +483,9 @@ function Recipes({ state, onSave, onBack }: { state: HouseholdState; onSave: (ne
 }
 
 // Name, email-verification status and password change (web's Profile page). The shared demo account cannot be edited.
-function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onThemeChange, onBack }: { user: User; onUserChange: (next: User) => void; plans: PrivateData["plans"]; onSavePlans: (next: PrivateData["plans"]) => Promise<void>; themeMode: ThemeMode; onThemeChange: (mode: ThemeMode) => void; onBack: () => void }) {
+function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onThemeChange, appLockOn, onAppLockChange, onBack }: { user: User; onUserChange: (next: User) => void; plans: PrivateData["plans"]; onSavePlans: (next: PrivateData["plans"]) => Promise<void>; themeMode: ThemeMode; onThemeChange: (mode: ThemeMode) => void; appLockOn: boolean; onAppLockChange: (next: boolean) => Promise<string>; onBack: () => void }) {
   const demo = isDemoAccount(user.email);
+  const [lockNote, setLockNote] = useState("");
   const [name, setName] = useState(user.name);
   const [nameMessage, setNameMessage] = useState("");
   const [verifyMessage, setVerifyMessage] = useState("");
@@ -486,6 +523,15 @@ function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onTh
           <Text style={[styles.choiceText, themeMode === mode && styles.choiceTextActive]}>{mode === "light" ? "Light" : mode === "dark" ? "Dark" : "System"}</Text>
         </Pressable>)}
       </View>
+    </Card>
+    <Card>
+      <Text style={styles.cardTitle}>App lock</Text>
+      <Text style={styles.muted}>Ask for Face ID, your fingerprint or the phone's passcode when FamilyLoop opens and when you come back to it after a minute or more away. It is kept on this phone only.</Text>
+      <View style={styles.row}>
+        <Text style={styles.rowTitle}>Lock the app with Face ID or fingerprint</Text>
+        <Choice label={appLockOn ? "On" : "Off"} active={appLockOn} onPress={() => void onAppLockChange(!appLockOn).then(setLockNote)} />
+      </View>
+      {lockNote ? <Text style={styles.muted}>{lockNote}</Text> : null}
     </Card>
     {demo ? <Card><Text style={styles.muted}>The demo account is shared by every visitor, so its name and password can't be changed.</Text></Card> : <>
       <Card>
@@ -813,6 +859,34 @@ function Page({ children, onRefresh }: React.PropsWithChildren<{ onRefresh?: () 
 function Title({ eyebrow, children }: React.PropsWithChildren<{ eyebrow: string }>) { return <View style={styles.titleBlock}><Text style={styles.eyebrow}>{eyebrow}</Text><Text style={styles.title}>{children}</Text></View>; }
 function Card({ children }: React.PropsWithChildren) { return <View style={styles.card}>{children}</View>; }
 function Metric({ label, value, accent = colors.green }: { label: string; value: string; accent?: string }) { return <View style={[styles.metric, { borderTopColor: accent }]}><Text style={styles.metricLabel}>{label}</Text><Text style={styles.metricValue}>{value}</Text></View>; }
+// Covers the whole app while it is locked and asks the phone to unlock it. Signing out is always possible, so a phone whose Face ID stopped working
+// never traps anyone (signing in again needs the password).
+function LockScreen({ visible, onUnlock, onSignOut }: { visible: boolean; onUnlock: () => void; onSignOut: () => Promise<void> }) {
+  const asking = useRef(false);
+  const [message, setMessage] = useState("");
+  const unlock = useCallback(async () => {
+    if (asking.current) return;
+    asking.current = true;
+    try {
+      const result = await LocalAuthentication.authenticateAsync({ promptMessage: "Unlock FamilyLoop", cancelLabel: "Cancel" });
+      if (result.success) { setMessage(""); onUnlock(); }
+      else setMessage("FamilyLoop is locked.");
+    } catch (cause) {
+      setMessage(cause instanceof Error ? cause.message : "Could not unlock.");
+    } finally { asking.current = false; }
+  }, [onUnlock]);
+  useEffect(() => { if (visible) void unlock(); }, [visible, unlock]);
+  return <Modal visible={visible} animationType="none" statusBarTranslucent onRequestClose={() => undefined}>
+    <View style={[styles.centered, { padding: 24 }]}>
+      <Ionicons name="lock-closed-outline" size={44} color={colors.green} />
+      <Text style={[styles.cardTitle, { marginTop: 12 }]}>FamilyLoop is locked</Text>
+      <Text style={[styles.muted, { textAlign: "center" }]}>{message || "Use Face ID, your fingerprint or your phone's passcode to open it."}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel="Unlock" style={[styles.primaryButton, { marginTop: 16, alignSelf: "stretch" }]} onPress={() => void unlock()}><Text style={styles.primaryButtonText}>Unlock</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Sign out from the lock screen" style={[styles.secondarySmall, { marginTop: 12 }]} onPress={() => void onSignOut()}><Text style={styles.secondaryButtonText}>Sign out instead</Text></Pressable>
+    </View>
+  </Modal>;
+}
+
 function Centered({ children }: React.PropsWithChildren) { return <SafeAreaView style={styles.centered}>{children}</SafeAreaView>; }
 
 // Ask FamilyLoop, on every screen: a floating button opens a sheet where a request in plain words becomes a plan (the AI only plans). The plan

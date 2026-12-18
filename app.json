@@ -34,6 +34,12 @@
         {
           "photosPermission": "FamilyLoop uses your photos to attach them to journal entries and notes, and to read reminders from a photo."
         }
+      ],
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "FamilyLoop uses Face ID to unlock the app when you turn on the app lock."
+        }
       ]
     ],
     "extra": {
