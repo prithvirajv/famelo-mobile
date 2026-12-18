@@ -64,6 +64,7 @@ import type { NotesView } from "./src/notesLogic";
 import { analyzePrices } from "./src/priceLogic";
 import type { PriceGroup } from "./src/priceLogic";
 import { investmentsSummary } from "./src/investmentsLogic";
+import { aiReviewCounts, doNextList, setupChecklistVisible } from "./src/doNextLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
 import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance } from "./src/forecastLogic";
 import type { ForecastEventKind, ForecastPlan, ForecastSettings } from "./src/forecastLogic";
@@ -266,7 +267,7 @@ function AppContent() {
     : subScreen === "sharing" ? <SharingScreen state={state} access={access} onSave={save} onRefreshAccess={async () => { try { setAccess(await api.householdAccess()); } catch { /* keep the last list */ } }} onBack={() => setSubScreen(null)} />
     : subScreen === "recipes" ? <Recipes state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "decisions" ? <Decisions state={state} user={user} onSave={save} onBack={() => setSubScreen(null)} />
-    : tab === "home" ? <Home state={state} user={user} privateData={activePrivateData} onSave={save} onSavePlans={savePlans} onGoTab={(next) => { setSubScreen(null); setTab(next); }} onOpenPaychecks={() => setSubScreen("paychecks")} />
+    : tab === "home" ? <Home state={state} user={user} privateData={activePrivateData} onSave={save} onSavePlans={savePlans} onGoTab={(next) => { setSubScreen(null); setTab(next); }} onOpenPaychecks={() => setSubScreen("paychecks")} onOpenBills={() => setSubScreen("bills")} onOpenWealth={() => setSubScreen("wealth")} />
     : tab === "budget" ? <Budget state={state} members={(access?.members || []).filter((member) => member.status === "active").map((member) => ({ name: member.name, email: member.email }))} onSave={save} onOpenPaychecks={() => setSubScreen("paychecks")} />
     : tab === "calendar" ? <Calendar state={state} access={access} user={user} onSave={save} />
     : tab === "notes" ? <Notes state={state} onSave={save} />
@@ -811,7 +812,7 @@ function AssistantSheet({ state, onSave, bottomOffset }: { state: HouseholdState
   </>;
 }
 
-function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPaychecks }: { state: HouseholdState; user: User; privateData: PrivateData; onSave: (next: HouseholdState) => Promise<void>; onSavePlans: (plans: PrivateData["plans"]) => Promise<void>; onGoTab: (tab: Tab) => void; onOpenPaychecks: () => void }) {
+function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPaychecks, onOpenBills, onOpenWealth }: { state: HouseholdState; user: User; privateData: PrivateData; onSave: (next: HouseholdState) => Promise<void>; onSavePlans: (plans: PrivateData["plans"]) => Promise<void>; onGoTab: (tab: Tab) => void; onOpenPaychecks: () => void; onOpenBills: () => void; onOpenWealth: () => void }) {
   const currency = state.household.currency;
   const planned = state.budget.categories.flatMap((c) => c.lines).reduce((sum, line) => sum + Number(line.planned || 0), 0);
   const spent = state.transactions.reduce((sum, item) => sum + Number(item.amount || 0), 0);
@@ -840,6 +841,28 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
     return () => { cancelled = true; };
   }, []);
   const expiring = expiringDocuments(homeDocuments, today);
+  // "Do next": the few most useful things right now, one button each (rules in src/doNextLogic.ts; no AI call).
+  const daysBetween = (from: string, to: string) => Math.round((new Date(`${to}T12:00:00`).getTime() - new Date(`${from}T12:00:00`).getTime()) / 86400000);
+  const goToView = (view?: string) => {
+    if (view === "bills") onOpenBills();
+    else if (view === "wealth" || view === "goals") onOpenWealth();
+    else if (view === "paychecks") onOpenPaychecks();
+    else if (view === "calendar" || view === "documents" || view === "budget") onGoTab(view);
+  };
+  const doNext = doNextList({
+    money: (value) => money(value, currency),
+    cash: warning ? { floor: warning.floor, dateLabel: shortDay(warning.date) } : null,
+    cards: cardReminders(state, today, balanceOf).map((card) => ({ id: card.id, name: card.name, amount: card.amount, dateLabel: shortDay(card.date), daysAway: daysBetween(today, card.date) })),
+    overdue: [
+      { view: "bills", count: bills.filter((bill) => !bill.paid && bill.dueDay < new Date().getDate()).length },
+      { view: "calendar", count: actionItems.filter((item) => item.overdue).length }
+    ],
+    expiring: expiring.map((item) => ({ name: item.name, when: expiryWhen(item.days), expired: item.days < 0 })),
+    review: aiReviewCounts(state.transactions, today),
+    goals: (state.goals?.sinkingFunds || []).filter((fund) => fund.targetDate && Number(fund.saved || 0) < Number(fund.target || 0))
+      .map((fund) => ({ name: fund.name || "Goal", left: Number(fund.target || 0) - Number(fund.saved || 0), dateLabel: shortDay(fund.targetDate as string), daysAway: daysBetween(today, fund.targetDate as string) }))
+  });
+  const setup = setupChecklistVisible(state);
   const noteReminders = homeNoteReminders(state.notes.entries, today);
   const activity = homeRecentActivity(state);
 
@@ -961,9 +984,28 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   };
 
   return <Page><Title eyebrow="HOUSEHOLD">Today</Title>
-    {warning ? <Card>
-      <Text style={[styles.cardTitle, { color: colors.coral }]}>Checking may drop below {money(warning.floor, currency)} on {shortDay(warning.date)}</Text>
-      <Text style={styles.muted}>See what is coming under More, then Bills.</Text>
+    {setup ? <Card>
+      <View style={styles.iouPersonHead}>
+        <View><Text style={styles.label}>GET SET UP</Text><Text style={styles.cardTitle}>{setup.done} of {setup.steps.length} done</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Hide the setup list" hitSlop={12} onPress={() => void onSave({ ...state, setupChecklist: { dismissed: true } })}><Ionicons name="close" size={22} color={colors.muted} /></Pressable>
+      </View>
+      <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.round((setup.done / setup.steps.length) * 100)}%`, backgroundColor: colors.green }]} /></View>
+      {setup.steps.map((step) => <View key={step.title} style={styles.row}>
+        <Ionicons name={step.done ? "checkmark-circle" : "ellipse-outline"} size={22} color={step.done ? colors.green : colors.muted} />
+        <View style={styles.rowCopy}><Text style={[styles.rowTitle, step.done && { color: colors.muted, textDecorationLine: "line-through" }]}>{step.title}</Text>{step.done ? null : <Text style={styles.rowDetail}>{step.detail}</Text>}</View>
+      </View>)}
+      <Pressable style={styles.primaryButton} onPress={() => goToView(setup.next.view)}><Text style={styles.primaryButtonText}>{setup.next.cta}</Text></Pressable>
+    </Card> : null}
+    {doNext.length ? <Card>
+      <Text style={styles.label}>DO NEXT</Text>
+      {doNext.map((item) => <View key={item.key} style={{ marginTop: 10 }}>
+        <Text style={styles.rowTitle}>{item.icon} {item.title}</Text>
+        <Text style={styles.rowDetail}>{item.detail}</Text>
+        <Pressable style={item.key === "cash" || item.key.startsWith("card:") ? styles.primaryButton : styles.secondarySmall}
+          onPress={() => (item.action.dismiss ? void onSave(dismissBudgetReminder(state, item.action.dismiss)) : goToView(item.action.view))}>
+          <Text style={item.key === "cash" || item.key.startsWith("card:") ? styles.primaryButtonText : styles.secondaryButtonText}>{item.action.label}</Text>
+        </Pressable>
+      </View>)}
     </Card> : null}
     {expiring.length ? <Card>
       <View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Expiring documents</Text><Pressable onPress={() => onGoTab("documents")}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>Open</Text></Pressable></View>

@@ -16,7 +16,8 @@ export const HELP_GUIDES: HelpGuide[] = [
     "More > Bills shows whether your checking covers the next 45 days. Open \"What is coming, card dates and settings\" to give each card its due day and statement amount.",
     "Bills also lists charges that repeat, with price rises. Tap the cross on one you do not need to watch.",
     "More > Forecast carries your net worth years ahead. Add life events, compare a second plan and see the chance the money lasts. It is an estimate, not advice.",
-    "Home lists documents about to expire. Turn on email reminders in More > Profile."
+    "Home lists documents about to expire. Turn on email reminders in More > Profile.",
+    "Home starts with Do next: the three most useful things right now (a low balance coming, a card payment due, bills past due, expiring documents), each with one button. A new household also sees Get set up, four steps that tick themselves; tap the cross to hide it."
   ], tips: [] },
   { id: "money", title: "Wealth, goals and shared expenses", steps: ["Track accounts, holdings, debts and net worth; record transfers between accounts.", "Savings goals can auto-contribute by rounding up purchases or setting aside a share of each paycheck.", "Split bills with friends, record debts, and settle up in Shared Expenses."], tips: ["Switch the net-worth display currency from the Wealth screen."] },
   { id: "meals", title: "Meals and recipes", steps: ["Save recipes, then plan a meal into each day and slot; see nutrition and an aisle-grouped grocery list.", "Post an estimated grocery cost straight to your Groceries budget line."], tips: ["Planning an occupied slot replaces what was there."] },

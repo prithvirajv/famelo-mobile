@@ -164,6 +164,8 @@ export type HouseholdState = {
   transactions: Transaction[];
   paychecks: Paycheck[];
   onboarding?: { dismissed: boolean };
+  // The "Get set up" list on Home: hidden for good once dismissed (shared with the web).
+  setupChecklist?: { dismissed: boolean };
   // externalIds of linked-account rows already turned into drafts (capped), so a re-sync never imports one twice.
   linkedImportedIds?: string[];
   // Months a bank did not return for a history import, left out on purpose; each stays until the person says they imported it from a statement.
