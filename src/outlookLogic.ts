@@ -298,7 +298,22 @@ function priceRise(charges: Charge[], today: string): { from: number; to: number
   return { from: before, to: latest.amount, since };
 }
 
-export type RepeatingCharge = { key: string; payee: string; cadence: "monthly" | "yearly"; amount: number; varies: boolean; lastDate: string; count: number; perYear: number; rise: ReturnType<typeof priceRise> };
+export type RepeatingCharge = { nextDate: string; key: string; payee: string; cadence: "monthly" | "yearly"; amount: number; varies: boolean; lastDate: string; count: number; perYear: number; rise: ReturnType<typeof priceRise> };
+
+// When a charge that repeats is due again: a month or a year after the last one (the day clamped to the month's length), moved forward to the
+// next future date if the last charge was a while ago. Same as web's repeatingNextDate.
+export function repeatingNextDate(lastDate: string, cadenceKey: "monthly" | "yearly", today: string): string {
+  const months = cadenceKey === "yearly" ? 12 : 1;
+  const [year = 0, month = 1, day = 1] = lastDate.split("-").map(Number);
+  let next = lastDate;
+  for (let step = 1; step <= 24; step += 1) {
+    const target = new Date(Date.UTC(year, month - 1 + months * step, 1));
+    const last = new Date(Date.UTC(target.getUTCFullYear(), target.getUTCMonth() + 1, 0)).getUTCDate();
+    next = `${target.getUTCFullYear()}-${String(target.getUTCMonth() + 1).padStart(2, "0")}-${String(Math.min(day, last)).padStart(2, "0")}`;
+    if (next > today) return next;
+  }
+  return next;
+}
 
 export function repeatingCharges(transactions: Transaction[], today: string): RepeatingCharge[] {
   const groups = new Map<string, Charge[]>();
@@ -329,7 +344,7 @@ export function repeatingCharges(transactions: Transaction[], today: string): Re
     const middle = median(amounts);
     const varies = amounts.some((amount) => Math.abs(amount - middle) > middle * 0.25);
     const amount = varies ? middle : latest.amount;
-    found.push({ key, payee: latest.payee, cadence: cadence.key, amount, varies, lastDate: latest.date, count: charges.length, perYear: amount * cadence.perYear, rise: varies ? null : priceRise(charges, today) });
+    found.push({ key, payee: latest.payee, cadence: cadence.key, amount, varies, lastDate: latest.date, count: charges.length, perYear: amount * cadence.perYear, rise: varies ? null : priceRise(charges, today), nextDate: repeatingNextDate(latest.date, cadence.key, today) });
   });
   return found.sort((a, b) => Number(Boolean(b.rise)) - Number(Boolean(a.rise)) || b.perYear - a.perYear);
 }

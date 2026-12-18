@@ -207,6 +207,26 @@ export function buildPhotoReminderEvent(input: PhotoReminderInput, user: { email
   };
 }
 
+// "Remind me" on a repeating charge (web: the Remind me button): a reminder three days before it charges again (tomorrow if that is already past), tagged
+// with the charge's key so it is not added twice.
+export function subscriptionReminderSet(events: CalendarEvent[], key: string, todayKey: string): boolean {
+  return (events || []).some((event) => event.subscriptionKey === key && String(event.date || "") >= todayKey);
+}
+
+export function buildSubscriptionReminder(item: { key: string; payee: string; amount: number; nextDate: string }, amountText: string, nextDateLabel: string, todayKey: string, user: { email: string; name: string }, createId: () => string): CalendarEvent | null {
+  const shift = (key: string, days: number) => { const d = new Date(`${key}T12:00:00`); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const before = shift(item.nextDate, -3);
+  const tomorrow = shift(todayKey, 1);
+  const date = before > tomorrow ? before : tomorrow;
+  const timing = reminderTiming(date, "09:00");
+  if (!timing) return null;
+  return {
+    id: createId(), title: `Keep or cancel ${item.payee}? It charges about ${amountText} on ${nextDateLabel}`, date, ...timing, type: "reminder", annual: false,
+    location: "", recurrence: "once", completedBy: [], subscriptionKey: item.key,
+    owner: user.email, ownerName: user.name, assignees: [{ key: user.email, name: user.name, email: user.email }]
+  };
+}
+
 export function isValidClockTime(value: string): boolean {
   return TIME_PATTERN.test(value.trim());
 }

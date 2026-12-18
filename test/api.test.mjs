@@ -79,7 +79,7 @@ test("Bills is reachable from More and reads dueDay bills straight off the share
   assert.equal((body.match(/onSave\(/g) || []).length, 1);
   assert.match(body, /onSave\(markNotABill\(state, lineId\)\)/);
   assert.match(body, /<CashOutlookCard state=\{state\} onSave=\{onSave\}/, "card due dates and outlook settings are saved by the outlook card");
-  assert.match(body, /<RepeatingChargesCard state=\{state\} onSave=\{onSave\}/);
+  assert.match(body, /<RepeatingChargesCard state=\{state\} user=\{user\} onSave=\{onSave\}/);
 });
 
 test("Journal entries support a gratitude field, matching web", () => {

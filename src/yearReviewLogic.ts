@@ -6,7 +6,7 @@ export type YearReview = {
   year: number; empty: boolean; monthsWithData: number;
   income: number; spending: number; saved: number; savingsRate: number | null; incomeChange: number | null; spendingChange: number | null;
   top: Array<{ name: string; value: number; share: number; change: number | null }>;
-  biggestRise: { name: string; delta: number } | null; biggestDrop: { name: string; delta: number } | null;
+  biggestRise: { name: string; delta: number; had: boolean } | null; biggestDrop: { name: string; delta: number; had: boolean } | null;
   priciestMonth: { month: string; value: number } | null; lightestMonth: { month: string; value: number } | null;
   netWorth: { start: number; end: number; change: number } | null;
   repeating: { yearly: number; top: Array<{ payee: string; perYear: number }> };
@@ -44,7 +44,7 @@ export function yearReview(input: { year: number; months?: ReviewMonth[]; priorM
   return {
     year, empty: false, monthsWithData: withData.length, income, spending, saved, savingsRate: income > 0 ? Math.round((saved / income) * 100) : null,
     incomeChange: percentChange(income, priorIncome), spendingChange: percentChange(spending, priorSpending), top,
-    biggestRise: biggestRise ? { name: biggestRise.name, delta: biggestRise.delta } : null, biggestDrop: biggestDrop ? { name: biggestDrop.name, delta: biggestDrop.delta } : null,
+    biggestRise, biggestDrop,
     priciestMonth: priciest ? { month: priciest.month, value: round2(priciest.expenses) } : null, lightestMonth: lightest ? { month: lightest.month, value: round2(lightest.expenses) } : null,
     netWorth: netWorth && Number.isFinite(netWorth.start) && Number.isFinite(netWorth.end) ? { start: round2(netWorth.start), end: round2(netWorth.end), change: round2(netWorth.end - netWorth.start) } : null,
     repeating: { yearly, top: [...repeating].sort((a, b) => b.perYear - a.perYear).slice(0, 3).map((item) => ({ payee: item.payee, perYear: round2(item.perYear) })) }

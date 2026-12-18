@@ -37,7 +37,7 @@ export type DoNextInputs = {
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-// Most urgent first, at most `limit`. The phone has no Plan-task source for "unfinished from earlier days", so that web item is left out.
+// Most urgent first, at most `limit`.
 export function doNextList(inputs: DoNextInputs, limit = 3): DoNextItem[] {
   const { cash = null, cards = [], overdue = [], expiring = [], review = null, goals = [], money = (value: number) => String(value) } = inputs || {};
   const items: DoNextItem[] = [];
@@ -54,6 +54,8 @@ export function doNextList(inputs: DoNextInputs, limit = 3): DoNextItem[] {
   if (review) {
     if (review.uncategorized) items.push({ score: 55, key: "review", icon: "🏷️", title: `${plural(review.uncategorized, "bank transaction")} need${review.uncategorized === 1 ? "s" : ""} a category`, detail: "The AI could not tell. Pick one in Budget and it learns the payee.", action: { view: "budget", label: "Open Budget" } });
   }
+  const plan = overdue.find((part) => part.view === "plan");
+  if (plan && plan.count > 0) items.push({ score: 45, key: "plan", icon: "📝", title: `${plural(plan.count, "unfinished task")} from earlier days`, detail: "Move them to today or finish them.", action: { view: "plan", label: "Open Plan" } });
   const goal = goals.filter((item) => item.daysAway <= 60).sort((a, b) => a.daysAway - b.daysAway)[0];
   if (goal) items.push({ score: 40, key: "goal", icon: "🎯", title: `${goal.name} needs ${money(goal.left)}`, detail: `Target date ${goal.dateLabel}.`, action: { view: "goals", label: "Open Goals" } });
   return items.sort((a, b) => b.score - a.score).slice(0, limit);

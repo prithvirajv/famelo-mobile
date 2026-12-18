@@ -27,7 +27,7 @@ import { applyChecklistToggle, formatShortDate, formatMonthLabel, shiftMonthKey,
 import {
   groupPlanTasksByBucket, defaultPlanAnchorDate, planDayText,
   dailyTaskOccursOnDate, isDailyTaskDoneOnDate, toggleDailyTaskDoneOnDate,
-  timeToMinutes, minutesToTime, snapMinutes, comparePlannedToActual
+  timeToMinutes, minutesToTime, snapMinutes, comparePlannedToActual, unfinishedEarlierTasks
 } from "./src/planLogic";
 import { formatFileSize, folderPath, childFolders, documentsInFolder, documentExpiryBadge, documentOpenedLabel } from "./src/documentsLogic";
 import {
@@ -71,6 +71,8 @@ import { analyzePrices } from "./src/priceLogic";
 import type { PriceGroup } from "./src/priceLogic";
 import { investmentsSummary } from "./src/investmentsLogic";
 import { aiReviewCounts, doNextList, setupChecklistVisible } from "./src/doNextLogic";
+import { purchaseCheck } from "./src/purchaseLogic";
+import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
 import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance, payslipSavingPerMonth } from "./src/forecastLogic";
 import type { ForecastEventKind, ForecastPlan, ForecastSettings } from "./src/forecastLogic";
@@ -285,7 +287,7 @@ function AppContent() {
   const page = subScreen === "sharedExpenses" ? <SharedExpenses state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "reports" ? <Reports state={state} onBack={() => setSubScreen(null)} />
     : subScreen === "wealth" ? <Wealth state={state} onSave={save} onBack={() => setSubScreen(null)} />
-    : subScreen === "bills" ? <Bills state={state} onSave={save} onBack={() => setSubScreen(null)} onOpenBudget={() => { setSubScreen(null); setTab("budget"); }} />
+    : subScreen === "bills" ? <Bills state={state} user={user} onSave={save} onBack={() => setSubScreen(null)} onOpenBudget={() => { setSubScreen(null); setTab("budget"); }} />
     : subScreen === "paychecks" ? <Paychecks state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "bankStream" ? <BankStream state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "help" ? <HelpScreen onBack={() => setSubScreen(null)} />
@@ -900,7 +902,7 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
     if (view === "bills") onOpenBills();
     else if (view === "wealth" || view === "goals") onOpenWealth();
     else if (view === "paychecks") onOpenPaychecks();
-    else if (view === "calendar" || view === "documents" || view === "budget") onGoTab(view);
+    else if (view === "calendar" || view === "documents" || view === "budget" || view === "plan") onGoTab(view);
   };
   const doNext = doNextList({
     money: (value) => money(value, currency),
@@ -908,7 +910,8 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
     cards: cardReminders(state, today, balanceOf).map((card) => ({ id: card.id, name: card.name, amount: card.amount, dateLabel: shortDay(card.date), daysAway: daysBetween(today, card.date) })),
     overdue: [
       { view: "bills", count: bills.filter((bill) => !bill.paid && bill.dueDay < new Date().getDate()).length },
-      { view: "calendar", count: actionItems.filter((item) => item.overdue).length }
+      { view: "calendar", count: actionItems.filter((item) => item.overdue).length },
+      { view: "plan", count: unfinishedEarlierTasks(privateData.plans.tasks, today).length }
     ],
     expiring: expiring.map((item) => ({ name: item.name, when: expiryWhen(item.days), expired: item.days < 0 })),
     review: aiReviewCounts(state.transactions, today),
@@ -5566,7 +5569,54 @@ function CashOutlookCard({ state, onSave }: { state: HouseholdState; onSave: (ne
   </Card>;
 }
 
-function RepeatingChargesCard({ state, onSave }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void> }) {
+// "Can we afford this?" (web: Bills page): a price against the budget line, the month, the next 45 days of cash and goals due soon. No AI call.
+function AffordCard({ state }: { state: HouseholdState }) {
+  const currency = state.household.currency;
+  const [item, setItem] = useState("");
+  const [price, setPrice] = useState("");
+  const [lineId, setLineId] = useState("");
+  const [asked, setAsked] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const today = localDateKey();
+  const lines = state.budget.categories.flatMap((category) => category.lines.map((line) => ({ ...line, category: category.name })));
+  const chosen = lines.find((line) => line.id === lineId) || null;
+  const result = useMemo(() => {
+    if (!asked) return null;
+    const cash = cashOutlookData(state, today, balanceLookup(state, today));
+    const spent = (id: string) => spentByLineInMonth(state.transactions, id, state.budget.month);
+    const monthLeft = lines.reduce((sum, line) => sum + Math.max(0, Number(line.planned || 0) - spent(line.id)), 0);
+    return purchaseCheck({
+      price: Number(price), days: cash ? cash.outlook.days : [], floor: cash ? cash.settings.floor : 0,
+      line: chosen ? { name: chosen.name, planned: Number(chosen.planned || 0), spent: spent(chosen.id) } : null,
+      monthLeft: lines.some((line) => Number(line.planned || 0) > 0) ? monthLeft : null,
+      goals: (state.goals?.sinkingFunds || []).filter((fund) => fund.targetDate && Number(fund.saved || 0) < Number(fund.target || 0))
+        .map((fund) => ({ name: fund.name || "Goal", left: Number(fund.target || 0) - Number(fund.saved || 0), dateLabel: shortDay(String(fund.targetDate)), daysAway: Math.round((Date.parse(String(fund.targetDate)) - Date.parse(today)) / 86400000) })),
+      money: (value) => money(value, currency)
+    });
+  }, [asked, price, lineId, state]);
+  const mark = { ok: "✓", tight: "!", no: "✕" } as const;
+  return <Card>
+    <Text style={styles.cardTitle}>Can we afford this?</Text>
+    <Text style={styles.muted}>Type a price and check it against this month's budget, your cash for the next {CASH_OUTLOOK_DAYS} days and goals that are due soon.</Text>
+    <TextInput style={styles.input} value={item} onChangeText={setItem} placeholder="What is it? (optional)" maxLength={60} />
+    <TextInput style={styles.input} value={price} onChangeText={(value) => { setPrice(value); setAsked(false); }} placeholder="Price" keyboardType="decimal-pad" />
+    <Pressable accessibilityRole="button" style={styles.secondarySmall} onPress={() => setPicking((value) => !value)}><Text style={styles.secondaryButtonText}>{chosen ? `Comes out of: ${chosen.name}` : "Comes out of: not sure"}</Text></Pressable>
+    {picking ? <View>
+      <Pressable style={styles.row} onPress={() => { setLineId(""); setPicking(false); setAsked(false); }}><Text style={styles.rowTitle}>Not sure</Text></Pressable>
+      {lines.map((line) => <Pressable key={line.id} style={styles.row} onPress={() => { setLineId(line.id); setPicking(false); setAsked(false); }}><View style={styles.rowCopy}><Text style={styles.rowTitle}>{line.name}</Text><Text style={styles.rowDetail}>{line.category}</Text></View></Pressable>)}
+    </View> : null}
+    <Pressable accessibilityRole="button" style={[styles.primaryButton, !(Number(price) > 0) && { opacity: 0.5 }]} disabled={!(Number(price) > 0)} onPress={() => setAsked(true)}><Text style={styles.primaryButtonText}>Check</Text></Pressable>
+    {result ? <View>
+      <Text style={styles.rowTitle}>{result.headline}{item.trim() ? ` ${item.trim()}, ${money(Number(price), currency)}.` : ""}</Text>
+      {result.checks.map((check) => <View key={check.key} style={styles.row}><Text style={[styles.rowValue, { color: check.status === "ok" ? colors.green : check.status === "tight" ? colors.gold : colors.coral }]}>{mark[check.status]}</Text><View style={styles.rowCopy}><Text style={styles.rowTitle}>{check.title}</Text><Text style={styles.rowDetail}>{check.detail}</Text></View></View>)}
+      {result.verdict !== "ok" && result.safeDate && !result.safeDate.today ? <Text style={styles.muted}>Waiting until {shortDay(result.safeDate.date)} keeps cash above your floor.</Text> : null}
+      {result.verdict !== "ok" && result.mostToday !== null ? <Text style={styles.muted}>Today you could spend up to {money(result.mostToday, currency)} without crossing the floor{chosen ? " or the budget line" : ""}.</Text> : null}
+    </View> : null}
+    <Text style={styles.muted}>An estimate from your own numbers, not financial advice.</Text>
+  </Card>;
+}
+
+function RepeatingChargesCard({ state, user, onSave }: { state: HouseholdState; user: User; onSave: (next: HouseholdState) => Promise<void> }) {
   const currency = state.household.currency;
   const [all, setAll] = useState(false);
   const hidden = state.goals?.hiddenRepeating || [];
@@ -5574,13 +5624,21 @@ function RepeatingChargesCard({ state, onSave }: { state: HouseholdState; onSave
   const found = every.filter((item) => !hidden.includes(item.key));
   const yearly = found.reduce((sum, item) => sum + item.perYear, 0);
   const setHidden = (next: string[]) => void onSave({ ...state, goals: { ...(state.goals || {}), hiddenRepeating: next } });
+  // A calendar reminder three days before it charges again, to decide whether to keep it. Undo takes it back out.
+  const remind = (item: (typeof found)[number]) => {
+    const event = buildSubscriptionReminder(item, money(item.amount, currency), shortDay(item.nextDate), localDateKey(), { email: user.email, name: user.name }, () => uniqueId("event"));
+    if (!event) return;
+    void onSave({ ...state, calendar: { ...state.calendar, events: [...state.calendar.events, event] } });
+    offerUndo(`Reminder set for ${shortDay(event.date)}.`, (current) => ({ ...current, calendar: { ...current.calendar, events: current.calendar.events.filter((entry) => entry.id !== event.id) } }));
+  };
   return <Card>
     <Text style={styles.cardTitle}>Charges that repeat</Text>
     {found.length ? <Text style={styles.muted}>{money(yearly / 12, currency)} a month, {money(yearly, currency)} a year across {found.length} charge{found.length === 1 ? "" : "s"}.</Text>
       : <Text style={styles.muted}>Nothing found yet. A charge shows here after it has come three months running (or two years running).</Text>}
     {(all ? found : found.slice(0, 8)).map((item) => <View key={item.key} style={styles.row}>
-      <View style={styles.rowCopy}><Text style={styles.rowTitle}>{item.payee}</Text><Text style={styles.rowDetail}>{item.cadence === "yearly" ? "Yearly" : "Monthly"} · last {shortDay(item.lastDate)}{item.rise ? ` · up from ${money(item.rise.from, currency)}` : ""}{item.varies ? " · amount varies" : ""}</Text></View>
+      <View style={styles.rowCopy}><Text style={styles.rowTitle}>{item.payee}</Text><Text style={styles.rowDetail}>{item.cadence === "yearly" ? "Yearly" : "Monthly"} · last {shortDay(item.lastDate)} · next about {shortDay(item.nextDate)}{item.rise ? ` · up from ${money(item.rise.from, currency)}` : ""}{item.varies ? " · amount varies" : ""}</Text></View>
       <Text style={styles.rowValue}>{money(item.amount, currency)}</Text>
+      {subscriptionReminderSet(state.calendar.events, item.key, localDateKey()) ? <Text style={styles.rowDetail}>Reminder set</Text> : <Pressable accessibilityRole="button" accessibilityLabel={`Remind me about ${item.payee}`} hitSlop={8} onPress={() => remind(item)}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>Remind me</Text></Pressable>}
       <Pressable accessibilityRole="button" accessibilityLabel={`Do not list ${item.payee}`} hitSlop={10} onPress={() => setHidden([...hidden, item.key])}><Ionicons name="close" size={18} color={colors.muted} /></Pressable>
     </View>)}
     {found.length > 8 ? <Pressable onPress={() => setAll((value) => !value)}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>{all ? "Show fewer" : `${found.length - 8} more`}</Text></Pressable> : null}
@@ -5684,7 +5742,7 @@ function ForecastScreen({ state, onSave, onBack }: { state: HouseholdState; onSa
   </Page>;
 }
 
-function Bills({ state, onSave, onBack, onOpenBudget }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void>; onBack: () => void; onOpenBudget: () => void }) {
+function Bills({ state, user, onSave, onBack, onOpenBudget }: { state: HouseholdState; user: User; onSave: (next: HouseholdState) => Promise<void>; onBack: () => void; onOpenBudget: () => void }) {
   // "Not a bill": the line stays in the budget but is no longer listed as a bill; Undo restores its due day and recurring-bill setting.
   const notABill = (lineId: string, name: string) => {
     const line = state.budget.categories.flatMap((category) => category.lines).find((item) => item.id === lineId);
@@ -5714,6 +5772,7 @@ function Bills({ state, onSave, onBack, onOpenBudget }: { state: HouseholdState;
   return <Page>
     <SubScreenHeader title="Bills" onBack={onBack} />
     <CashOutlookCard state={state} onSave={onSave} />
+    <AffordCard state={state} />
     <Card>
       <View style={styles.choiceRow}>
         {([["all", "All"], ["due", "Due soon"], ["overdue", "Overdue"]] as const).map(([value, label]) => <Pressable key={value} style={[styles.choice, filter === value && styles.choiceActive]} onPress={() => setFilter(value)}>
@@ -5725,7 +5784,7 @@ function Bills({ state, onSave, onBack, onOpenBudget }: { state: HouseholdState;
         <Pressable accessibilityLabel={`${bill.name} is not a bill`} style={styles.secondarySmall} onPress={() => notABill(bill.id, bill.name)}><Text style={styles.secondaryButtonText}>Not a bill</Text></Pressable>
       </View>) : <Text style={styles.muted}>No bills match this filter.</Text>}
     </Card>
-    <RepeatingChargesCard state={state} onSave={onSave} />
+    <RepeatingChargesCard state={state} user={user} onSave={onSave} />
     <Card>
       <Text style={styles.cardTitle}>By category</Text>
       {categoryBreakdown.length ? categoryBreakdown.map((category) => <View key={category.name} style={{ marginBottom: 10 }}>

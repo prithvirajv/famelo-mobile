@@ -41,6 +41,15 @@ export function isDailyTaskDoneOnDate(task: PlanTask, dateKey: string): boolean 
   return (task.completedDates || []).includes(dateKey);
 }
 
+// One-off daily tasks from the last two weeks that were left unfinished (web: unfinishedEarlierTasks in shared-logic.js); Home's Do next counts them.
+export function unfinishedEarlierTasks(tasks: PlanTask[], todayKey: string, lookbackDays = 14): PlanTask[] {
+  const shifted = new Date(`${todayKey}T12:00:00`);
+  shifted.setDate(shifted.getDate() - lookbackDays);
+  const from = `${shifted.getFullYear()}-${String(shifted.getMonth() + 1).padStart(2, "0")}-${String(shifted.getDate()).padStart(2, "0")}`;
+  return (tasks || []).filter((task) => task.bucket === "daily" && (task.recurrence || "none") === "none"
+    && task.anchorDate && task.anchorDate < todayKey && task.anchorDate >= from && !isDailyTaskDoneOnDate(task, task.anchorDate));
+}
+
 export function toggleDailyTaskDoneOnDate(task: PlanTask, dateKey: string): PlanTask {
   const completedDates = task.completedDates || [];
   const isDone = completedDates.includes(dateKey);

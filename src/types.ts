@@ -28,7 +28,7 @@ export type CalendarEvent = {
   id?: string; date: string; title: string; type: string; owner?: string; ownerName?: string;
   recurrence?: ReminderRecurrence; completedBy?: string[];
   dateTime?: string; notifyAt?: string; reminderAt?: string; location?: string; annual?: boolean; assignees?: EventAssignee[];
-  monthDay?: string; reminderDays?: number;
+  monthDay?: string; reminderDays?: number; subscriptionKey?: string;
   // Birthdays/anniversaries: { "YYYY": [keys of who has wished them this year] } (web's shape).
   wishedBy?: Record<string, string[]>;
 };
