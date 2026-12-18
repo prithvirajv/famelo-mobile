@@ -75,7 +75,9 @@ test("Bills is reachable from More and reads dueDay bills straight off the share
   assert.match(app, /onOpenBills=\{\(\) => setSubScreen\("bills"\)\}/);
   const body = extractFunctionSource(app, "Bills");
   assert.match(body, /bill\.dueDay/);
-  assert.doesNotMatch(body, /onSave/, "Bills has no add/edit UI of its own - it only reads state, same as web");
+  assert.doesNotMatch(body, /onSave\(/, "Bills itself does not add or edit bills, same as web");
+  assert.match(body, /<CashOutlookCard state=\{state\} onSave=\{onSave\}/, "card due dates and outlook settings are saved by the outlook card");
+  assert.match(body, /<RepeatingChargesCard state=\{state\} onSave=\{onSave\}/);
 });
 
 test("Journal entries support a gratitude field, matching web", () => {

@@ -12,6 +12,12 @@ export const HELP_GUIDES: HelpGuide[] = [
   { id: "journal", title: "Journal and Plan", steps: ["Write a journal entry with mood, gratitude, tags and photos; ask for a gentle reflection on your day.", "Plan your day with timed tasks, and log what actually happened."], tips: ["Journal and Plan are private to you, even from people with full household access."] },
   { id: "documents", title: "Documents", steps: ["Upload files, organise them in folders, rename them or make a copy.", "Link a file to a note or to an asset/liability in Wealth, and set an expiry date to get a heads-up."], tips: ["Documents are shared across every household you own."] },
   { id: "decisions", title: "Decisions", steps: ["Add a question, list pros and cons together, attach files, then mark it decided (you can reopen it)."], tips: ["Decisions are shared across all your households."] },
+  { id: "ahead", title: "Looking ahead", steps: [
+    "More > Bills shows whether your checking covers the next 45 days. Open \"What is coming, card dates and settings\" to give each card its due day and statement amount.",
+    "Bills also lists charges that repeat, with price rises. Tap the cross on one you do not need to watch.",
+    "More > Forecast carries your net worth years ahead. Add life events, compare a second plan and see the chance the money lasts. It is an estimate, not advice.",
+    "Home lists documents about to expire. Turn on email reminders in More > Profile."
+  ], tips: [] },
   { id: "money", title: "Wealth, goals and shared expenses", steps: ["Track accounts, holdings, debts and net worth; record transfers between accounts.", "Savings goals can auto-contribute by rounding up purchases or setting aside a share of each paycheck.", "Split bills with friends, record debts, and settle up in Shared Expenses."], tips: ["Switch the net-worth display currency from the Wealth screen."] },
   { id: "meals", title: "Meals and recipes", steps: ["Save recipes, then plan a meal into each day and slot; see nutrition and an aisle-grouped grocery list.", "Post an estimated grocery cost straight to your Groceries budget line."], tips: ["Planning an occupied slot replaces what was there."] },
   { id: "sharing", title: "Sharing and profile", steps: ["The household owner can invite people, set Can edit or View only, revoke access, and choose shared areas in Sharing.", "Change your name or password in Profile."], tips: ["Invites to several households at once are sent from the web app."] }

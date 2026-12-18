@@ -13,6 +13,8 @@ export type Transaction = {
   accountId?: string; orderNumber?: string; splits?: TransactionSplit[]; categoryName?: string; subcategoryName?: string;
   // Id of the linked-account feed row this came from ("sf:<account>:<transaction>"), used to never import it twice.
   externalId?: string;
+  // Money moved inside an investment account (web marks it): never counted as spending.
+  notSpending?: boolean; recurringId?: string;
 };
 export type ReminderRecurrence = "once" | "weekly" | "monthly" | "yearly";
 // recurrence/completedBy only apply to type: "reminder" events (matches web's app.js) - a
@@ -104,6 +106,8 @@ export type Account = {
   syncedFrom?: string;
   // The date the bank's data for this account runs through (the bank's own balance date), and when it was last pulled.
   syncedThrough?: string; lastSyncedAt?: string;
+  // Credit cards: the day of the month the payment is due, and the statement amount typed for one due date.
+  dueDay?: number; statement?: { amount: number; dueDate: string };
 };
 export type Transfer = { id?: string; fromAccountId: string; toAccountId: string; amount: number; date: string; memo?: string; sourceIds?: string[] };
 export type PaycheckRecurrence = "once" | "bonus" | "weekly" | "biweekly" | "monthly";
@@ -172,7 +176,8 @@ export type HouseholdState = {
   notes: { entries: Note[] };
   decisions: Decision[];
   meals: { recipes: Recipe[]; plannedWeek: PlannedMeal[]; savedWeeks?: string[]; nutritionGoals?: { calories: number; protein: number }; selectedWeekByMonth?: Record<string, number>; feedback?: string; groceryEstimate?: number };
-  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth };
+  // forecast, cashOutlook and hiddenRepeating are the choices behind Forecast and the cash outlook, shared with web.
+  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
   ious: Iou[];
   friends?: Friend[];
   accounts: Account[];
@@ -215,7 +220,7 @@ export type PlanTask = {
 // An independent log entry of what actually happened on a given day, optionally
 // linking to zero, one, or several planned tasks it relates to.
 export type ActualLog = { id: string; startTime: string; endTime: string; note: string; linkedTaskIds: string[] };
-export type PrivateData = { journal: { entries: JournalEntry[] }; plans: { tasks: PlanTask[]; actualLogs?: Record<string, ActualLog[]> } };
+export type PrivateData = { journal: { entries: JournalEntry[] }; plans: { tasks: PlanTask[]; actualLogs?: Record<string, ActualLog[]>; expiryReminders?: boolean } };
 
 export type DocumentStatus = "pending" | "ready";
 export type WealthItemType = "asset" | "liability";

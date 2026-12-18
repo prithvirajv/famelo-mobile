@@ -174,11 +174,19 @@ export type CashFlowMonth = { month: string; income: number; expenses: number };
 // that, since it needs paycheck logic this file can't import), and expenses are the NET of every
 // transaction dated in the month - a refund (negative amount) reduces spending rather than counting as
 // income. (Mobile used to treat negative transactions as income because it had no paycheck feed.)
-export function cashFlowByMonth(transactions: Transaction[], monthKeys: string[], incomeForMonth: (monthKey: string) => number): CashFlowMonth[] {
+// Spending is what is on a category (a refund there takes away from it) plus money out that has none yet. Money in with no category (a transfer in,
+// a deposit already counted as a paycheck) is not a refund, and neither is an uncategorized row inside an investment account.
+export function cashFlowByMonth(transactions: Transaction[], monthKeys: string[], incomeForMonth: (monthKey: string) => number, accounts: Array<{ id: string; type?: string; holdingsGroupId?: string }> = []): CashFlowMonth[] {
+  const investment = new Set(accounts.filter((account) => account.type === "investment" || Boolean(account.holdingsGroupId)).map((account) => account.id));
+  const spendingOf = (transaction: Transaction) => {
+    if (transaction.lineId || transaction.splits?.length) return Number(transaction.amount || 0);
+    if (transaction.notSpending || (transaction.accountId && investment.has(transaction.accountId))) return 0;
+    return Math.max(0, Number(transaction.amount || 0));
+  };
   return monthKeys.map((monthKey) => {
     const expenses = transactions
       .filter((transaction) => dateKeyToMonthKey(transaction.date) === monthKey)
-      .reduce((sum, transaction) => sum + Number(transaction.amount || 0), 0);
+      .reduce((sum, transaction) => sum + spendingOf(transaction), 0);
     return { month: monthKey, income: incomeForMonth(monthKey), expenses };
   });
 }

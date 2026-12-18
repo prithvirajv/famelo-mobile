@@ -64,6 +64,9 @@ import type { NotesView } from "./src/notesLogic";
 import { analyzePrices } from "./src/priceLogic";
 import type { PriceGroup } from "./src/priceLogic";
 import { investmentsSummary } from "./src/investmentsLogic";
+import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
+import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance } from "./src/forecastLogic";
+import type { ForecastEventKind, ForecastPlan, ForecastSettings } from "./src/forecastLogic";
 import { noteLinkedImages, imageContentType, photoFileName } from "./src/notePhotosLogic";
 import { guessAccountType, parseBankCsvTransactions, buildBankStreamDrafts, previewTransactionCleanup, applyTransactionCleanup, removedTransactionsCsv, cleanupSummary, draftsNeedingAi, applyAiSuggestions, autoAcceptSafeDrafts, adoptPostedRefunds, importSummary, AI_IMPORT_CHUNK_SIZE, reviewDrafts, pendingDraftCountsByAccount, acceptDraft, dismissDraft, updateDraft, clearDraftsForAccount, moveDraftToTransfer, learnFromLineChange, setPayeeRule, categoryRuleEntries, removeCategoryRule, splitRecordWithFriends, exceedsStateLimit, setCategorizationRule, displayDraftAmount, storedDraftAmount, setAccountForUnlinkedDrafts, clearHistorySuggestions, sortDrafts, planBulkTransfers, planBulkLedgerTransfers, draftsAfterPairs, planBulkDuplicateSkips, transferRepeatOf, findDuplicateTransfer, planDuplicateTransferRemoval, planPaycheckLearning, applyPaycheckLearning, rememberRemovedRow, REMOVAL_REASONS, removalRuleKeys, setRemovalRule, removeRemovalRule, rememberRemovalReason, depositWorthAsking, planSalaryLearning, learnSalaryFromRemovedDeposit, startPaycheckFromRemovedDeposit, learnFromBulkLineChange, learnedExamples, learnedAccountExamples, applyBulkTransfers, applyBulkLedgerTransfers, applyBulkDuplicateSkips } from "./src/bankStreamLogic";
 import type { DraftReview, DraftSortField, FriendShare, IouSource, ParsedBankRow, SplitWithFriendsOptions } from "./src/bankStreamLogic";
@@ -142,7 +145,7 @@ function AppContent() {
   const [access, setAccess] = useState<HouseholdAccess | null>(null);
   const [privateData, setPrivateData] = useState<PrivateData | null>(null);
   const [tab, setTab] = useState<Tab>("home");
-  const [subScreen, setSubScreen] = useState<"sharedExpenses" | "reports" | "wealth" | "bills" | "paychecks" | "decisions" | "bankStream" | "recipes" | "profile" | "sharing" | "help" | "prices" | "investments" | null>(null);
+  const [subScreen, setSubScreen] = useState<"sharedExpenses" | "reports" | "wealth" | "bills" | "paychecks" | "decisions" | "bankStream" | "recipes" | "profile" | "sharing" | "help" | "prices" | "investments" | "forecast" | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [onboardingStep, setOnboardingStep] = useState(0);
   const [onboardingHidden, setOnboardingHidden] = useState(false);
@@ -252,13 +255,14 @@ function AppContent() {
   const page = subScreen === "sharedExpenses" ? <SharedExpenses state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "reports" ? <Reports state={state} onBack={() => setSubScreen(null)} />
     : subScreen === "wealth" ? <Wealth state={state} onSave={save} onBack={() => setSubScreen(null)} />
-    : subScreen === "bills" ? <Bills state={state} onBack={() => setSubScreen(null)} onOpenBudget={() => { setSubScreen(null); setTab("budget"); }} />
+    : subScreen === "bills" ? <Bills state={state} onSave={save} onBack={() => setSubScreen(null)} onOpenBudget={() => { setSubScreen(null); setTab("budget"); }} />
     : subScreen === "paychecks" ? <Paychecks state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "bankStream" ? <BankStream state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "help" ? <HelpScreen onBack={() => setSubScreen(null)} />
     : subScreen === "prices" ? <PricesScreen currency={state.household.currency} onBack={() => setSubScreen(null)} />
     : subScreen === "investments" ? <InvestmentsScreen state={state} onBack={() => setSubScreen(null)} />
-    : subScreen === "profile" ? <ProfileScreen user={user} onUserChange={setUser} onBack={() => setSubScreen(null)} />
+    : subScreen === "forecast" ? <ForecastScreen state={state} onSave={save} onBack={() => setSubScreen(null)} />
+    : subScreen === "profile" ? <ProfileScreen user={user} onUserChange={setUser} plans={activePrivateData.plans} onSavePlans={savePlans} onBack={() => setSubScreen(null)} />
     : subScreen === "sharing" ? <SharingScreen state={state} access={access} onSave={save} onRefreshAccess={async () => { try { setAccess(await api.householdAccess()); } catch { /* keep the last list */ } }} onBack={() => setSubScreen(null)} />
     : subScreen === "recipes" ? <Recipes state={state} onSave={save} onBack={() => setSubScreen(null)} />
     : subScreen === "decisions" ? <Decisions state={state} user={user} onSave={save} onBack={() => setSubScreen(null)} />
@@ -274,7 +278,7 @@ function AppContent() {
         await api.selectHousehold(id); setLoading(true); await loadWorkspace();
       }} onSignOut={async () => { await api.signOut(); setUser(null); setState(null); }}
       onOpenSharedExpenses={() => setSubScreen("sharedExpenses")} onOpenReports={() => setSubScreen("reports")}
-      onOpenWealth={() => setSubScreen("wealth")} onOpenBills={() => setSubScreen("bills")} onOpenPaychecks={() => setSubScreen("paychecks")} onOpenDecisions={() => setSubScreen("decisions")} onOpenBankStream={() => setSubScreen("bankStream")} onOpenRecipes={() => setSubScreen("recipes")} onOpenProfile={() => setSubScreen("profile")} onOpenSharing={() => setSubScreen("sharing")} onOpenHelp={() => setSubScreen("help")} onOpenPrices={() => setSubScreen("prices")} onOpenInvestments={() => setSubScreen("investments")} />;
+      onOpenWealth={() => setSubScreen("wealth")} onOpenBills={() => setSubScreen("bills")} onOpenPaychecks={() => setSubScreen("paychecks")} onOpenDecisions={() => setSubScreen("decisions")} onOpenBankStream={() => setSubScreen("bankStream")} onOpenRecipes={() => setSubScreen("recipes")} onOpenProfile={() => setSubScreen("profile")} onOpenSharing={() => setSubScreen("sharing")} onOpenHelp={() => setSubScreen("help")} onOpenPrices={() => setSubScreen("prices")} onOpenInvestments={() => setSubScreen("investments")} onOpenForecast={() => setSubScreen("forecast")} />;
 
   return <SafeAreaView style={styles.app} edges={["top", "left", "right"]}>
     <StatusBar style="dark" />
@@ -399,7 +403,7 @@ function Recipes({ state, onSave, onBack }: { state: HouseholdState; onSave: (ne
 }
 
 // Name, email-verification status and password change (web's Profile page). The shared demo account cannot be edited.
-function ProfileScreen({ user, onUserChange, onBack }: { user: User; onUserChange: (next: User) => void; onBack: () => void }) {
+function ProfileScreen({ user, onUserChange, plans, onSavePlans, onBack }: { user: User; onUserChange: (next: User) => void; plans: PrivateData["plans"]; onSavePlans: (next: PrivateData["plans"]) => Promise<void>; onBack: () => void }) {
   const demo = isDemoAccount(user.email);
   const [name, setName] = useState(user.name);
   const [nameMessage, setNameMessage] = useState("");
@@ -452,6 +456,11 @@ function ProfileScreen({ user, onUserChange, onBack }: { user: User; onUserChang
         <TextInput style={styles.input} value={passwords.confirm} onChangeText={(confirm) => setPasswords({ ...passwords, confirm })} placeholder="Confirm new password" secureTextEntry autoComplete="new-password" autoCapitalize="none" />
         <Pressable style={styles.primaryButton} disabled={busy} onPress={() => void changePassword()}><Text style={styles.primaryButtonText}>Update password</Text></Pressable>
         {passwordMessage ? <Text style={styles.muted}>{passwordMessage}</Text> : null}
+      </Card>
+      <Card>
+        <Text style={styles.cardTitle}>Expiring documents</Text>
+        <Text style={styles.muted}>An email and phone notification 30 days ahead, a week ahead and on the day.</Text>
+        <View style={styles.choiceRow}><Choice label={plans.expiryReminders ? "Reminders on" : "Turn reminders on"} active={Boolean(plans.expiryReminders)} onPress={() => void onSavePlans({ ...plans, expiryReminders: !plans.expiryReminders })} /></View>
       </Card>
     </>}
   </Page>;
@@ -818,7 +827,19 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
     .filter((task) => task.bucket === "daily" && dailyTaskOccursOnDate(task, today))
     .map((task) => ({ task, done: isDailyTaskDoneOnDate(task, today) }))
     .sort((a, b) => (a.task.startTime ? timeToMinutes(a.task.startTime) ?? Infinity : Infinity) - (b.task.startTime ? timeToMinutes(b.task.startTime) ?? Infinity : Infinity));
-  const funding = billAndGoalReminders(state, spentOf);
+  const balanceOf = balanceLookup(state, today);
+  const funding = [
+    ...cardReminders(state, today, balanceOf).map((card) => ({ id: card.id, title: `${card.name} payment due`, detail: shortDay(card.date), kind: "bill" as const, amount: card.amount })),
+    ...billAndGoalReminders(state, spentOf)
+  ];
+  const warning = cashWarning(state, today, balanceOf);
+  const [homeDocuments, setHomeDocuments] = useState<Document[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.documents().then((data) => { if (!cancelled) setHomeDocuments(data.documents); }).catch(() => { /* Home works without them */ });
+    return () => { cancelled = true; };
+  }, []);
+  const expiring = expiringDocuments(homeDocuments, today);
   const noteReminders = homeNoteReminders(state.notes.entries, today);
   const activity = homeRecentActivity(state);
 
@@ -940,6 +961,14 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   };
 
   return <Page><Title eyebrow="HOUSEHOLD">Today</Title>
+    {warning ? <Card>
+      <Text style={[styles.cardTitle, { color: colors.coral }]}>Checking may drop below {money(warning.floor, currency)} on {shortDay(warning.date)}</Text>
+      <Text style={styles.muted}>See what is coming under More, then Bills.</Text>
+    </Card> : null}
+    {expiring.length ? <Card>
+      <View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Expiring documents</Text><Pressable onPress={() => onGoTab("documents")}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>Open</Text></Pressable></View>
+      {expiring.slice(0, 5).map((item) => <Row key={item.id} title={item.name} detail={`${expiryWhen(item.days)} · ${shortDay(item.expiryDate)}`} />)}
+    </Card> : null}
     <Card>
       <View style={styles.iouPersonHead}>
         <Text style={styles.cardTitle}>{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric" })}</Text>
@@ -3986,7 +4015,7 @@ function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void 
     budgetVsActualByCategoryTotals.set(row.category, { planned: existing.planned + row.planned, actual: existing.actual + row.actual, variance: existing.variance + row.variance });
   });
   const tagGroups = groupTransactionsByTag(state.transactions);
-  const cashFlow = cashFlowByMonth(state.transactions, monthKeys, (monthKey) => paycheckIncomeForMonth(state, monthKey));
+  const cashFlow = cashFlowByMonth(state.transactions, monthKeys, (monthKey) => paycheckIncomeForMonth(state, monthKey), state.accounts);
   const maxCashFlow = Math.max(...cashFlow.map((month) => Math.max(month.income, month.expenses)), 1);
   const totalIncome = cashFlow.reduce((sum, month) => sum + month.income, 0);
   const totalExpenses = cashFlow.reduce((sum, month) => sum + month.expenses, 0);
@@ -3994,7 +4023,7 @@ function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void 
   const flow = flowSegments(categories, totalIncome, totalExpenses, theme.palette, theme.accent);
   // Same months one year earlier: income and spending from paychecks/transactions, net worth at the period's end.
   const priorKeys = priorYearMonthKeys(monthKeys);
-  const priorCashFlow = compareLastYear ? cashFlowByMonth(state.transactions, priorKeys, (monthKey) => paycheckIncomeForMonth(state, monthKey)) : [];
+  const priorCashFlow = compareLastYear ? cashFlowByMonth(state.transactions, priorKeys, (monthKey) => paycheckIncomeForMonth(state, monthKey), state.accounts) : [];
   const priorIncome = priorCashFlow.reduce((sum, month) => sum + month.income, 0);
   const priorExpenses = priorCashFlow.reduce((sum, month) => sum + month.expenses, 0);
   const netWorthNow = compareLastYear && monthKeys.length ? computeNetWorthTrend(state, monthKeys).slice(-1)[0]?.value ?? 0 : 0;
@@ -4567,6 +4596,9 @@ function Wealth({ state, onSave, onBack }: { state: HouseholdState; onSave: (nex
   const balances = accountsWithBalances(state, today());
   const accountsByType = ACCOUNT_TYPE_ORDER.map((type) => ({ type, items: balances.filter((account) => account.type === type) })).filter((group) => group.items.length);
 
+  const bankCash = balances.filter((account) => !account.closedAt && (account.type === "checking" || account.type === "savings" || account.type === "cash")).reduce((sum, account) => sum + account.balance, 0);
+  const recentSpending = cashFlowByMonth(state.transactions, computeTrailingMonthKeys(today().slice(0, 7), 7).slice(0, 6), () => 0, accounts).map((month) => month.expenses);
+  const fund = emergencyFund(bankCash, recentSpending, state.budget.categories.flatMap((category) => category.lines).reduce((sum, line) => sum + Number(line.planned || 0), 0));
   const [newAccountName, setNewAccountName] = useState("");
   const [newAccountType, setNewAccountType] = useState<AccountType>("checking");
   const [newAccountOpening, setNewAccountOpening] = useState("");
@@ -4872,6 +4904,11 @@ function Wealth({ state, onSave, onBack }: { state: HouseholdState; onSave: (nex
     <Card>
       <Text style={styles.cardTitle}>Net worth</Text>
       <Text style={styles.heroValue}>{money(inDisplayCurrency(netWorthNow), shownCurrency)}</Text>
+      {fund ? <View style={{ marginBottom: 8 }}>
+        <Text style={styles.rowTitle}>Emergency fund: {fund.covers >= 24 ? "over 24" : fund.covers.toFixed(1)} months</Text>
+        <Text style={styles.rowDetail}>{money(fund.cash, currency)} in the bank against {fund.fromBudget ? "a budget of" : "about"} {money(fund.usual, currency)} a month. Many people aim for 3 to 6.</Text>
+        <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, Math.round((fund.covers / 6) * 100))}%`, backgroundColor: colors.green }]} /></View>
+      </View> : null}
       <ScrollView horizontal keyboardShouldPersistTaps="handled" showsHorizontalScrollIndicator={false} contentContainerStyle={styles.choiceRow}>{displayCurrencyOptions(currency).map((code) => <Pressable key={code} style={[styles.choice, displayCurrency === code && styles.choiceActive]} onPress={() => void chooseDisplayCurrency(code)}><Text style={[styles.choiceText, displayCurrency === code && styles.choiceTextActive]}>{code}</Text></Pressable>)}</ScrollView>
       {shownCurrency !== currency ? <Text style={styles.muted}>Converted from {currency} using exchange rates{fxRates?.date ? ` from ${fxRates.date}` : ""}. Accounts and holdings below stay in {currency}.</Text> : null}
       {displayCurrency !== currency && shownCurrency === currency ? <Text style={styles.muted}>{fxError || "Loading exchange rates…"}</Text> : null}
@@ -5196,7 +5233,211 @@ function InvestmentsScreen({ state, onBack }: { state: HouseholdState; onBack: (
   </Page>;
 }
 
-function Bills({ state, onBack, onOpenBudget }: { state: HouseholdState; onBack: () => void; onOpenBudget: () => void }) {
+// Today's balance of each account, for the outlook and card dates.
+function balanceLookup(state: HouseholdState, today: string) {
+  const balances = new Map(accountsWithBalances(state, today).map((account) => [account.id, account.balance]));
+  return (accountId: string) => balances.get(accountId) ?? 0;
+}
+
+// A box that keeps what is being typed and saves when you leave it, only if it changed.
+function CommitField({ label, value, placeholder, onCommit, text, signed }: { label: string; value: string; placeholder?: string; onCommit: (next: string) => void; text?: boolean; signed?: boolean }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => { setDraft(value); }, [value]);
+  return <View style={{ marginTop: 8 }}>
+    <Text style={styles.label}>{label}</Text>
+    <TextInput style={styles.input} value={draft} onChangeText={setDraft} placeholder={placeholder} accessibilityLabel={label}
+      keyboardType={text ? "default" : signed ? "numbers-and-punctuation" : "decimal-pad"} onBlur={() => { if (draft !== value) onCommit(draft); }} />
+  </View>;
+}
+
+function Choice({ label, active, onPress }: { label: string; active: boolean; onPress: () => void }) {
+  return <Pressable accessibilityRole="button" style={[styles.choice, active && styles.choiceActive]} onPress={onPress}><Text style={[styles.choiceText, active && styles.choiceTextActive]}>{label}</Text></Pressable>;
+}
+
+// Bars for a series of figures; below zero is drawn in coral. A second series stands beside the first.
+function SeriesBars({ values, second, labels }: { values: number[]; second?: number[]; labels: string[] }) {
+  const max = Math.max(1, ...values.map(Math.abs), ...(second || []).map(Math.abs));
+  const bar = (value: number, color: string) => <View style={[styles.cashFlowBar, { height: Math.max(3, (Math.abs(value) / max) * 90), backgroundColor: value >= 0 ? color : colors.coral }]} />;
+  return <View style={styles.cashFlowChart}>
+    {values.map((value, index) => <View key={index} style={styles.cashFlowColumn}>
+      <View style={styles.cashFlowBars}>{bar(value, colors.green)}{second ? bar(second[index] ?? 0, colors.blue) : null}</View>
+      <Text style={styles.cashFlowLabel}>{labels[index] || ""}</Text>
+    </View>)}
+  </View>;
+}
+
+const shortDay = (key: string) => formatShortDate(new Date(Number(key.slice(0, 4)), Number(key.slice(5, 7)) - 1, Number(key.slice(8, 10))));
+
+// "Will your checking cover what is coming?": the figures and warning in view, the rest behind one tap (as on web).
+function CashOutlookCard({ state, onSave }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void> }) {
+  const currency = state.household.currency;
+  const today = localDateKey();
+  const [open, setOpen] = useState(false);
+  const [all, setAll] = useState(false);
+  const data = cashOutlookData(state, today, balanceLookup(state, today));
+  if (!data) return <Card><Text style={styles.cardTitle}>Will your checking cover what is coming?</Text><Text style={styles.muted}>Add a checking account on the Wealth screen to see the next {CASH_OUTLOOK_DAYS} days.</Text></Card>;
+  const { outlook, settings, events, everyday, cards } = data;
+  const saveSettings = (patch: Partial<{ floor: number; everyday: boolean; savings: boolean }>) => void onSave({ ...state, goals: { ...(state.goals || {}), cashOutlook: { ...cashOutlookSettings(state), ...patch } } });
+  const saveCard = (accountId: string, patch: (account: Account) => Account) => void onSave({ ...state, accounts: (state.accounts || []).map((account) => account.id === accountId ? patch({ ...account }) : account) });
+  const sampled = outlook.days.filter((_day, index) => index % 5 === 0);
+  return <Card>
+    <Text style={styles.cardTitle}>Will your checking cover what is coming?</Text>
+    <View style={styles.row}><Text style={styles.rowDetail}>Today, {data.accounts.length} account{data.accounts.length === 1 ? "" : "s"}</Text><Text style={styles.rowValue}>{money(data.startBalance, currency)}</Text></View>
+    <View style={styles.row}><Text style={styles.rowDetail}>Lowest, {shortDay(outlook.lowest.date)}</Text><Text style={styles.rowValue}>{money(outlook.lowest.balance, currency)}</Text></View>
+    <View style={styles.row}><Text style={styles.rowDetail}>In {CASH_OUTLOOK_DAYS} days</Text><Text style={styles.rowValue}>{money(outlook.end.balance, currency)}</Text></View>
+    <Text style={[styles.noteBody, { color: outlook.below ? colors.coral : colors.green }]}>{outlook.below ? `It drops below ${money(settings.floor, currency)} on ${shortDay(outlook.below.date)}.` : `It stays above ${money(settings.floor, currency)} for the next ${CASH_OUTLOOK_DAYS} days.`}</Text>
+    {data.hasPay ? null : <Text style={styles.muted}>No paydays found ahead, so only money going out is counted. Set your pay to repeat on the Paychecks screen.</Text>}
+    <SeriesBars values={sampled.map((day) => day.balance)} labels={sampled.map((day, index) => index % 3 === 0 ? shortDay(day.date) : "")} />
+    <Pressable style={styles.secondarySmall} onPress={() => setOpen((value) => !value)}><Text style={styles.secondaryButtonText}>{open ? "Hide" : "What is coming, card dates and settings"}</Text></Pressable>
+    {open ? <>
+      {data.cardsOwed > 0 ? <Text style={styles.muted}>You also owe {money(data.cardsOwed, currency)} on cards with no due date below.</Text> : null}
+      {(all ? events : events.slice(0, 8)).map((event, index) => <View key={`${event.date}-${index}`} style={styles.row}>
+        <View style={styles.rowCopy}><Text style={styles.rowTitle}>{event.label}</Text><Text style={styles.rowDetail}>{shortDay(event.date)}{event.late ? " · past its date" : ""}</Text></View>
+        <Text style={[styles.rowValue, event.amount > 0 && { color: colors.green }]}>{event.amount > 0 ? "+" : "−"}{money(Math.abs(event.amount), currency)}</Text>
+      </View>)}
+      {events.length > 8 ? <Pressable onPress={() => setAll((value) => !value)}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>{all ? "Show fewer" : `${events.length - 8} more`}</Text></Pressable> : null}
+      {cards.length ? <Text style={[styles.cardTitle, { marginTop: 14 }]}>Card payment dates</Text> : null}
+      {cards.map((card) => <View key={card.id} style={{ marginBottom: 8 }}>
+        <Text style={styles.rowTitle}>{card.name}</Text>
+        <Text style={styles.rowDetail}>Owes {money(card.owed, currency)}{card.due ? (card.due.next > 0.5 ? ` · due ${shortDay(card.due.nextDue)}: ${money(card.due.next, currency)}${card.due.typed === null ? " (all you owe now)" : ""}` : ` · due ${shortDay(card.due.nextDue)}: nothing left to pay`) : " · add the due day"}</Text>
+        <CommitField label={`Due day (1-31) for ${card.name}`} value={card.dueDay ? String(card.dueDay) : ""} onCommit={(next) => saveCard(card.id, (account) => {
+          const day = Math.round(Number(next));
+          if (day >= 1 && day <= 31) account.dueDay = day;
+          else { delete account.dueDay; delete account.statement; }
+          return account;
+        })} />
+        {card.due ? <CommitField label={`Statement amount for ${card.name}`} value={card.due.typed !== null ? String(card.due.typed) : ""} placeholder="What you owe" onCommit={(next) => saveCard(card.id, (account) => {
+          if (next.trim() === "") delete account.statement;
+          else account.statement = { amount: Math.max(0, Number(next) || 0), dueDate: card.due?.nextDue ?? today };
+          return account;
+        })} /> : null}
+      </View>)}
+      <CommitField label="Warn me below" value={String(settings.floor)} onCommit={(next) => saveSettings({ floor: Math.max(0, Number(next) || 0) })} />
+      <View style={styles.choiceRow}>
+        <Choice label={`Everyday spending${settings.everyday && everyday ? ` (${money(everyday, currency)}/day)` : ""}`} active={settings.everyday} onPress={() => saveSettings({ everyday: !settings.everyday })} />
+        <Choice label="Include savings" active={settings.savings} onPress={() => saveSettings({ savings: !settings.savings })} />
+      </View>
+      <Text style={styles.muted}>From your paychecks, bills with a due date and scheduled payments. An estimate: check your bank before moving money.</Text>
+    </> : null}
+  </Card>;
+}
+
+function RepeatingChargesCard({ state, onSave }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void> }) {
+  const currency = state.household.currency;
+  const [all, setAll] = useState(false);
+  const hidden = state.goals?.hiddenRepeating || [];
+  const every = repeatingCharges(state.transactions, localDateKey());
+  const found = every.filter((item) => !hidden.includes(item.key));
+  const yearly = found.reduce((sum, item) => sum + item.perYear, 0);
+  const setHidden = (next: string[]) => void onSave({ ...state, goals: { ...(state.goals || {}), hiddenRepeating: next } });
+  return <Card>
+    <Text style={styles.cardTitle}>Charges that repeat</Text>
+    {found.length ? <Text style={styles.muted}>{money(yearly / 12, currency)} a month, {money(yearly, currency)} a year across {found.length} charge{found.length === 1 ? "" : "s"}.</Text>
+      : <Text style={styles.muted}>Nothing found yet. A charge shows here after it has come three months running (or two years running).</Text>}
+    {(all ? found : found.slice(0, 8)).map((item) => <View key={item.key} style={styles.row}>
+      <View style={styles.rowCopy}><Text style={styles.rowTitle}>{item.payee}</Text><Text style={styles.rowDetail}>{item.cadence === "yearly" ? "Yearly" : "Monthly"} · last {shortDay(item.lastDate)}{item.rise ? ` · up from ${money(item.rise.from, currency)}` : ""}{item.varies ? " · amount varies" : ""}</Text></View>
+      <Text style={styles.rowValue}>{money(item.amount, currency)}</Text>
+      <Pressable accessibilityRole="button" accessibilityLabel={`Do not list ${item.payee}`} hitSlop={10} onPress={() => setHidden([...hidden, item.key])}><Ionicons name="close" size={18} color={colors.muted} /></Pressable>
+    </View>)}
+    {found.length > 8 ? <Pressable onPress={() => setAll((value) => !value)}><Text style={[styles.secondaryButtonText, { color: colors.green }]}>{all ? "Show fewer" : `${found.length - 8} more`}</Text></Pressable> : null}
+    {every.length > found.length ? <Pressable style={styles.secondarySmall} onPress={() => setHidden([])}><Text style={styles.secondaryButtonText}>Show {every.length - found.length} hidden</Text></Pressable> : null}
+  </Card>;
+}
+
+// The net worth forecast, shared with web's Wealth > Forecast: the same saved choices (state.goals.forecast) and the same arithmetic.
+function ForecastScreen({ state, onSave, onBack }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void>; onBack: () => void }) {
+  const currency = state.household.currency;
+  const [shownPlan, setShownPlan] = useState<"a" | "b">("a");
+  const [allYears, setAllYears] = useState(false);
+  const meta = forecastSanitize(state.goals?.forecast);
+  const todayKey = localDateKey();
+  const months = cashFlowByMonth(state.transactions, computeTrailingMonthKeys(todayKey.slice(0, 7), 13).slice(0, 12), (monthKey) => paycheckIncomeForMonth(state, monthKey), state.accounts);
+  const history = forecastSavingFromHistory(months);
+  const start = forecastStart(state.goals?.netWorth?.assets, state.goals?.netWorth?.liabilities, state.goals?.debts, assetValue);
+  const thisYear = Number(todayKey.slice(0, 4)) + (Number(todayKey.slice(5, 7)) > 6 ? 1 : 0);
+  // The chance figure runs 500 histories per plan, so it is only worked out again when something it depends on changes.
+  const key = JSON.stringify([meta, history.amount, start, thisYear]);
+  const { a, b } = useMemo(() => {
+    const run = (plan: ForecastPlan) => {
+      const inputs = { start, settings: meta, monthlySaving: plan.monthlySaving ?? history.amount ?? 0, paycheckSaving: plan.paycheckSaving, thisYear, events: plan.events };
+      return { plan, ...runForecast(inputs), chance: forecastChance(inputs) };
+    };
+    return { a: run(meta), b: meta.planB ? run(meta.planB) : null };
+  }, [key]);
+  const shown = shownPlan === "b" && b ? b : a;
+  const plan = shown.plan;
+  const valueOf = (point: { netWorth: number; netWorthToday: number }) => (meta.todayMoney ? point.netWorthToday : point.netWorth);
+
+  // Saves a change to the settings, or to the plan being edited.
+  const update = (change: (settings: ForecastSettings, edited: ForecastPlan) => void) => {
+    const next = forecastSanitize(state.goals?.forecast);
+    change(next, shownPlan === "b" && next.planB ? next.planB : next);
+    void onSave({ ...state, goals: { ...(state.goals || {}), forecast: forecastSanitize(next) } });
+  };
+  const figures = (run: typeof a, name: string) => {
+    const last = run.points[run.points.length - 1];
+    const tenth = run.points[Math.min(10, run.points.length - 1)];
+    return <View style={{ marginBottom: 8 }}>
+      {name ? <Text style={styles.rowTitle}>{name}</Text> : null}
+      <View style={styles.row}><Text style={styles.rowDetail}>Today</Text><Text style={styles.rowValue}>{money(run.points[0]?.netWorth ?? 0, currency)}</Text></View>
+      {tenth && tenth !== last ? <View style={styles.row}><Text style={styles.rowDetail}>End of {tenth.year}</Text><Text style={styles.rowValue}>{money(valueOf(tenth), currency)}</Text></View> : null}
+      {last ? <View style={styles.row}><Text style={styles.rowDetail}>End of {last.year}</Text><Text style={styles.rowValue}>{money(valueOf(last), currency)}</Text></View> : null}
+      <View style={styles.row}><Text style={styles.rowDetail}>Chance the money lasts</Text><Text style={styles.rowValue}>{run.chance.percent} in 100</Text></View>
+      {run.firstShortYear ? <Text style={[styles.noteBody, { color: colors.coral }]}>Money runs short in {run.firstShortYear}.</Text> : null}
+    </View>;
+  };
+  const step = Math.max(1, Math.ceil((a.points.length - 1) / 10));
+  const sample = <T,>(list: T[]) => list.filter((_item, index) => index % step === 0);
+  const planPills = b ? <View style={styles.choiceRow}><Choice label="Plan A" active={shownPlan === "a"} onPress={() => setShownPlan("a")} /><Choice label="Plan B" active={shownPlan === "b"} onPress={() => setShownPlan("b")} /></View> : null;
+
+  return <Page>
+    <SubScreenHeader title="Forecast" eyebrow="WEALTH" onBack={onBack} />
+    <Card>
+      <Text style={styles.cardTitle}>Net worth forecast</Text>
+      {figures(a, b ? "Plan A (green)" : "")}
+      {b ? figures(b, "Plan B (blue)") : null}
+      <SeriesBars values={sample(a.points).map(valueOf)} second={b ? sample(b.points).map(valueOf) : undefined} labels={sample(a.points).map((point, index) => index % 2 === 0 ? (point.today ? "Now" : String(point.year).slice(2)) : "")} />
+      <Text style={styles.muted}>{meta.todayMoney ? "Later years are in today's money." : "Later years are in the dollars of that year."}</Text>
+    </Card>
+    <Card>
+      <Text style={styles.cardTitle}>Your numbers</Text>
+      {planPills}
+      <CommitField signed label="Saved each month" value={plan.monthlySaving === null ? "" : String(plan.monthlySaving)} placeholder={String(history.amount ?? 0)} onCommit={(next) => update((_settings, edited) => { edited.monthlySaving = next.trim() === "" ? null : Number(next); })} />
+      <Text style={styles.muted}>{history.amount === null ? "There are not yet three months with both income and spending, so type what you save." : `Your last ${history.months} months averaged ${money(history.amount, currency)}.`}</Text>
+      <CommitField label="Also saved from your paycheck (401k and the like)" value={plan.paycheckSaving ? String(plan.paycheckSaving) : ""} placeholder="0" onCommit={(next) => update((_settings, edited) => { edited.paycheckSaving = Number(next) || 0; })} />
+      <CommitField signed label="Investment growth % a year" value={String(meta.returnRate)} onCommit={(next) => update((settings) => { settings.returnRate = Number(next); })} />
+      <CommitField label="Inflation % a year" value={String(meta.inflation)} onCommit={(next) => update((settings) => { settings.inflation = Number(next); })} />
+      <CommitField label="Years to look ahead" value={String(meta.years)} onCommit={(next) => update((settings) => { settings.years = Number(next); })} />
+      <View style={styles.choiceRow}><Choice label="Today's money" active={meta.todayMoney} onPress={() => update((settings) => { settings.todayMoney = !settings.todayMoney; })} /></View>
+      <Pressable style={styles.secondarySmall} onPress={() => {
+        if (b) { setShownPlan("a"); update((settings) => { settings.planB = null; }); }
+        else { setShownPlan("b"); update((settings) => { settings.planB = { monthlySaving: settings.monthlySaving, paycheckSaving: settings.paycheckSaving, events: settings.events.map((event) => ({ ...event })) }; }); }
+      }}><Text style={styles.secondaryButtonText}>{b ? "Remove plan B" : "Compare with a second plan"}</Text></Pressable>
+    </Card>
+    <Card>
+      <Text style={styles.cardTitle}>Life events{b ? `, Plan ${shownPlan.toUpperCase()}` : ""}</Text>
+      {planPills}
+      <Text style={styles.muted}>Type amounts in today's money.</Text>
+      <View style={styles.choiceRow}>{(Object.keys(FORECAST_EVENT_KINDS) as ForecastEventKind[]).map((kind) => <Choice key={kind} label={`+ ${FORECAST_EVENT_KINDS[kind].label}`} active={false} onPress={() => update((_settings, edited) => { edited.events.push(forecastNewEvent(kind, thisYear, uniqueId("event"))); })} />)}</View>
+      {plan.events.map((event) => <View key={`${shownPlan}-${event.id}`} style={{ marginTop: 12 }}>
+        <View style={styles.iouPersonHead}><Text style={styles.rowTitle}>{FORECAST_EVENT_KINDS[event.kind].label}</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel={`Remove ${event.name}`} hitSlop={10} onPress={() => update((_settings, edited) => { edited.events = edited.events.filter((item) => item.id !== event.id); })}><Ionicons name="close" size={20} color={colors.coral} /></Pressable>
+        </View>
+        {FORECAST_EVENT_KINDS[event.kind].fields.map(([field, label]) => <CommitField key={field} text={field === "name"} label={label} value={String(event[field] ?? "")} onCommit={(next) => update((_settings, edited) => {
+          const target = edited.events.find((item) => item.id === event.id);
+          if (target) target[field] = next;
+        })} />)}
+      </View>)}
+    </Card>
+    <Card>
+      <Pressable onPress={() => setAllYears((value) => !value)}><Text style={styles.cardTitle}>{allYears ? "▾" : "▸"} Year by year{b ? `, Plan ${shownPlan.toUpperCase()}` : ""}</Text></Pressable>
+      {allYears ? shown.points.slice(1).map((point) => <Row key={point.year} title={`${point.year} · ${money(valueOf(point), currency)}`} detail={`${money(point.saved, currency)} added or taken${point.events.length ? ` · ${point.events.join(", ")}` : ""}`} />) : null}
+      <Text style={styles.muted}>An estimate, not financial advice. The line assumes the same growth every year; the chance figure lets growth swing by about {FORECAST_VOLATILITY} points a year. Taxes are ignored.</Text>
+    </Card>
+  </Page>;
+}
+
+function Bills({ state, onSave, onBack, onOpenBudget }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void>; onBack: () => void; onOpenBudget: () => void }) {
   const currency = state.household.currency;
   const today = new Date().getDate();
   const [filter, setFilter] = useState<"all" | "due" | "overdue">("all");
@@ -5217,6 +5458,7 @@ function Bills({ state, onBack, onOpenBudget }: { state: HouseholdState; onBack:
 
   return <Page>
     <SubScreenHeader title="Bills" onBack={onBack} />
+    <CashOutlookCard state={state} onSave={onSave} />
     <Card>
       <View style={styles.choiceRow}>
         {([["all", "All"], ["due", "Due soon"], ["overdue", "Overdue"]] as const).map(([value, label]) => <Pressable key={value} style={[styles.choice, filter === value && styles.choiceActive]} onPress={() => setFilter(value)}>
@@ -5227,6 +5469,7 @@ function Bills({ state, onBack, onOpenBudget }: { state: HouseholdState; onBack:
         detail={`${bill.category} · Due day ${bill.dueDay}${bill.paid ? " · Paid" : bill.dueDay < today ? " · Overdue" : ""}`}
         value={money(bill.planned, currency)} />) : <Text style={styles.muted}>No bills match this filter.</Text>}
     </Card>
+    <RepeatingChargesCard state={state} onSave={onSave} />
     <Card>
       <Text style={styles.cardTitle}>By category</Text>
       {categoryBreakdown.length ? categoryBreakdown.map((category) => <View key={category.name} style={{ marginBottom: 10 }}>
@@ -5447,10 +5690,10 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
   </Page>;
 }
 
-function More({ state, user, households, onSelect, onSignOut, onOpenSharedExpenses, onOpenReports, onOpenWealth, onOpenBills, onOpenPaychecks, onOpenDecisions, onOpenBankStream, onOpenRecipes, onOpenProfile, onOpenSharing, onOpenHelp, onOpenPrices, onOpenInvestments }: { state: HouseholdState; user: User; households: Household[]; onSelect: (id: string) => Promise<void>; onSignOut: () => Promise<void>; onOpenSharedExpenses: () => void; onOpenReports: () => void; onOpenWealth: () => void; onOpenBills: () => void; onOpenPaychecks: () => void; onOpenDecisions: () => void; onOpenBankStream: () => void; onOpenRecipes: () => void; onOpenProfile: () => void; onOpenSharing: () => void; onOpenHelp: () => void; onOpenPrices: () => void; onOpenInvestments: () => void }) {
+function More({ state, user, households, onSelect, onSignOut, onOpenSharedExpenses, onOpenReports, onOpenWealth, onOpenBills, onOpenPaychecks, onOpenDecisions, onOpenBankStream, onOpenRecipes, onOpenProfile, onOpenSharing, onOpenHelp, onOpenPrices, onOpenInvestments, onOpenForecast }: { state: HouseholdState; user: User; households: Household[]; onSelect: (id: string) => Promise<void>; onSignOut: () => Promise<void>; onOpenSharedExpenses: () => void; onOpenReports: () => void; onOpenWealth: () => void; onOpenBills: () => void; onOpenPaychecks: () => void; onOpenDecisions: () => void; onOpenBankStream: () => void; onOpenRecipes: () => void; onOpenProfile: () => void; onOpenSharing: () => void; onOpenHelp: () => void; onOpenPrices: () => void; onOpenInvestments: () => void; onOpenForecast: () => void }) {
   const assets = state.goals?.netWorth?.assets.reduce((sum, item) => sum + mobileAssetValue(item), 0) || 0;
   const liabilities = state.goals?.netWorth?.liabilities.reduce((sum, item) => sum + Number(item.value || 0), 0) || 0;
-  return <Page><Title eyebrow="ACCOUNT">More</Title><Card><Text style={styles.cardTitle}>{user.name}</Text><Text style={styles.muted}>{user.email}</Text><Pressable style={styles.householdRow} onPress={onOpenProfile}><View><Text style={styles.rowTitle}>Profile</Text><Text style={styles.rowDetail}>Name, email verification, password</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenSharing}><View><Text style={styles.rowTitle}>Sharing</Text><Text style={styles.rowDetail}>Members, invites, who can edit, shared areas</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Pressable style={styles.card} onPress={onOpenWealth}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Household wealth</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.heroValue}>{money(assets - liabilities, state.household.currency)}</Text><Text style={styles.muted}>Assets {money(assets, state.household.currency)} · Liabilities {money(liabilities, state.household.currency)}</Text><Text style={styles.muted}>{(state.accounts || []).length} accounts · {state.goals?.debts?.length || 0} debt accounts with EMI plans</Text></Pressable><Pressable style={styles.card} onPress={onOpenInvestments}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Investments</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.muted}>Total, by account, and your biggest holdings</Text></Pressable><Card><Text style={styles.cardTitle}>Households</Text>{households.map((item) => <Pressable key={item.id} style={styles.householdRow} onPress={() => void onSelect(item.id)}><View><Text style={styles.rowTitle}>{item.name}</Text><Text style={styles.rowDetail}>{item.country} · {item.currency} · {item.role}</Text></View>{item.selected ? <Ionicons name="checkmark-circle" size={24} color={colors.green} /> : <Ionicons name="chevron-forward" size={20} color={colors.muted} />}</Pressable>)}</Card><Card><Text style={styles.cardTitle}>Budget</Text><Pressable style={styles.householdRow} onPress={onOpenPaychecks}><View><Text style={styles.rowTitle}>Paycheck/Income</Text><Text style={styles.rowDetail}>Recurring income and pay dates</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenBills}><View><Text style={styles.rowTitle}>Bills</Text><Text style={styles.rowDetail}>Upcoming and overdue, by category</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Card><Text style={styles.cardTitle}>Activity</Text><Pressable style={styles.householdRow} onPress={onOpenBankStream}><View><Text style={styles.rowTitle}>Bank stream</Text><Text style={styles.rowDetail}>{(state.transactionInboxDrafts || []).filter((item) => !(state.transactionInboxDone || []).includes(item.id || "")).length} waiting · import statements, review, accept</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={styles.householdRow} onPress={onOpenSharedExpenses}><View><Text style={styles.rowTitle}>Shared Expenses</Text><Text style={styles.rowDetail}>Split bills, track IOUs, manage friends</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={styles.householdRow} onPress={onOpenReports}><View><Text style={styles.rowTitle}>Reports</Text><Text style={styles.rowDetail}>Category, budget vs actual, tags</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenPrices}><View><Text style={styles.rowTitle}>Prices</Text><Text style={styles.rowDetail}>What things cost you, by shop, from receipts</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Card><Text style={styles.cardTitle}>Family</Text><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenDecisions}><View><Text style={styles.rowTitle}>Decisions</Text><Text style={styles.rowDetail}>{(state.decisions || []).filter((item) => item.status !== "decided").length} open · weigh pros and cons together</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Pressable style={styles.card} onPress={onOpenRecipes}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Recipes</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.muted}>{state.meals.plannedWeek.length} planned meals · {state.meals.recipes.length} saved recipes · add, edit, search</Text></Pressable><Pressable style={styles.dangerButton} onPress={() => Alert.alert("Sign out?", "You will need to sign in again.", [{ text: "Cancel" }, { text: "Sign out", style: "destructive", onPress: () => void onSignOut() }])}><Text style={styles.dangerText}>Sign out</Text></Pressable></Page>;
+  return <Page><Title eyebrow="ACCOUNT">More</Title><Card><Text style={styles.cardTitle}>{user.name}</Text><Text style={styles.muted}>{user.email}</Text><Pressable style={styles.householdRow} onPress={onOpenProfile}><View><Text style={styles.rowTitle}>Profile</Text><Text style={styles.rowDetail}>Name, email verification, password</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenSharing}><View><Text style={styles.rowTitle}>Sharing</Text><Text style={styles.rowDetail}>Members, invites, who can edit, shared areas</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Pressable style={styles.card} onPress={onOpenWealth}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Household wealth</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.heroValue}>{money(assets - liabilities, state.household.currency)}</Text><Text style={styles.muted}>Assets {money(assets, state.household.currency)} · Liabilities {money(liabilities, state.household.currency)}</Text><Text style={styles.muted}>{(state.accounts || []).length} accounts · {state.goals?.debts?.length || 0} debt accounts with EMI plans</Text></Pressable><Pressable style={styles.card} onPress={onOpenInvestments}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Investments</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.muted}>Total, by account, and your biggest holdings</Text></Pressable><Pressable style={styles.card} onPress={onOpenForecast}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Forecast</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.muted}>Net worth years ahead, with college, a home or retirement</Text></Pressable><Card><Text style={styles.cardTitle}>Households</Text>{households.map((item) => <Pressable key={item.id} style={styles.householdRow} onPress={() => void onSelect(item.id)}><View><Text style={styles.rowTitle}>{item.name}</Text><Text style={styles.rowDetail}>{item.country} · {item.currency} · {item.role}</Text></View>{item.selected ? <Ionicons name="checkmark-circle" size={24} color={colors.green} /> : <Ionicons name="chevron-forward" size={20} color={colors.muted} />}</Pressable>)}</Card><Card><Text style={styles.cardTitle}>Budget</Text><Pressable style={styles.householdRow} onPress={onOpenPaychecks}><View><Text style={styles.rowTitle}>Paycheck/Income</Text><Text style={styles.rowDetail}>Recurring income and pay dates</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenBills}><View><Text style={styles.rowTitle}>Bills</Text><Text style={styles.rowDetail}>Upcoming and overdue, by category</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Card><Text style={styles.cardTitle}>Activity</Text><Pressable style={styles.householdRow} onPress={onOpenBankStream}><View><Text style={styles.rowTitle}>Bank stream</Text><Text style={styles.rowDetail}>{(state.transactionInboxDrafts || []).filter((item) => !(state.transactionInboxDone || []).includes(item.id || "")).length} waiting · import statements, review, accept</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={styles.householdRow} onPress={onOpenSharedExpenses}><View><Text style={styles.rowTitle}>Shared Expenses</Text><Text style={styles.rowDetail}>Split bills, track IOUs, manage friends</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={styles.householdRow} onPress={onOpenReports}><View><Text style={styles.rowTitle}>Reports</Text><Text style={styles.rowDetail}>Category, budget vs actual, tags</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenPrices}><View><Text style={styles.rowTitle}>Prices</Text><Text style={styles.rowDetail}>What things cost you, by shop, from receipts</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Card><Text style={styles.cardTitle}>Family</Text><Pressable style={[styles.householdRow, { borderBottomWidth: 0 }]} onPress={onOpenDecisions}><View><Text style={styles.rowTitle}>Decisions</Text><Text style={styles.rowDetail}>{(state.decisions || []).filter((item) => item.status !== "decided").length} open · weigh pros and cons together</Text></View><Ionicons name="chevron-forward" size={20} color={colors.muted} /></Pressable></Card><Pressable style={styles.card} onPress={onOpenRecipes}><View style={styles.iouPersonHead}><Text style={styles.cardTitle}>Recipes</Text><Ionicons name="chevron-forward" size={20} color={colors.muted} /></View><Text style={styles.muted}>{state.meals.plannedWeek.length} planned meals · {state.meals.recipes.length} saved recipes · add, edit, search</Text></Pressable><Pressable style={styles.dangerButton} onPress={() => Alert.alert("Sign out?", "You will need to sign in again.", [{ text: "Cancel" }, { text: "Sign out", style: "destructive", onPress: () => void onSignOut() }])}><Text style={styles.dangerText}>Sign out</Text></Pressable></Page>;
 }
 
 function Row({ title, detail, value, badge }: { title: string; detail: string; value?: string; badge?: string }) { return <View style={styles.row}><View style={styles.rowCopy}><Text style={styles.rowTitle}>{title}</Text><Text style={styles.rowDetail}>{detail}</Text></View>{value ? <Text style={styles.rowValue}>{value}</Text> : null}{badge ? <Text style={styles.badge}>{badge}</Text> : null}</View>; }

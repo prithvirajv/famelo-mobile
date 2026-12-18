@@ -37,7 +37,7 @@ export function billAndGoalReminders(state: HouseholdState, spentOf: (lineId: st
     .filter((line) => line.dueDay && Number(line.planned || 0) > spentOf(line.id))
     .map((line): FundingReminder => {
       const left = Number(line.planned || 0) - spentOf(line.id);
-      return { id: `bill:${line.id}`, title: `${line.name} payoff due`, detail: `Due day ${line.dueDay}`, kind: "bill", amount: left };
+      return { id: `bill:${line.id}`, title: `${line.name} due`, detail: `Due day ${line.dueDay}`, kind: "bill", amount: left };
     });
   const goals = (state.goals?.sinkingFunds || [])
     .filter((fund) => Number(fund.saved || 0) < Number(fund.target || 0))
