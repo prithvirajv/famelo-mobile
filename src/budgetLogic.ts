@@ -386,5 +386,14 @@ export function filterCategoriesByOwner(categories: BudgetCategory[], ownerFilte
 // "Not a bill" (web: the button on each Bills row): the line stays in the budget but stops being listed as a bill. Its due day is cleared and an
 // automatic recurring-bill setting is switched off (it would put the due day back). Returns the new state.
 export function markNotABill(state: HouseholdState, lineId: string): HouseholdState {
-  return { ...state, budget: { ...state.budget, categories: state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => line.id !== lineId ? line : { ...line, dueDay: null, ...(line.recurringBill ? { recurringBill: { ...line.recurringBill, enabled: false } } : {}) }) })) } };
+  return { ...state, budget: { ...state.budget, categories: state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => line.id !== lineId ? line : { ...line, dueDay: null, notABill: true, ...(line.recurringBill ? { recurringBill: { ...line.recurringBill, enabled: false } } : {}) }) })) } };
+}
+
+// "Add as a bill" on a suggestion: the line gets the due day (and a planned amount when it had none), and is no longer marked "not a bill".
+export function addSuggestedBill(state: HouseholdState, lineId: string, dueDay: number, amount: number): HouseholdState {
+  return { ...state, budget: { ...state.budget, categories: state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => {
+    if (line.id !== lineId) return line;
+    const { notABill: _removed, ...rest } = line;
+    return { ...rest, dueDay, planned: Number(line.planned) > 0 ? line.planned : Math.round(amount) };
+  }) })) } };
 }

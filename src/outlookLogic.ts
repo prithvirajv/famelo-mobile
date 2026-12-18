@@ -349,7 +349,7 @@ export function repeatingCharges(transactions: Transaction[], today: string): Re
   return found.sort((a, b) => Number(Boolean(b.rise)) - Number(Boolean(a.rise)) || b.perYear - a.perYear);
 }
 
-export type OddCharge = { id: string; kind: "big" | "new"; payee: string; amount: number; date: string; usual: number; key: string };
+export type OddCharge = { id: string; kind: "big" | "new" | "rise"; payee: string; amount: number; date: string; usual: number; key: string };
 
 // Charges in the last `days` days worth a second look (web: oddCharges in lib/recurring-charges.js). "big": a payee seen at least four times
 // before whose newest charge is 2.5 times its usual (median) amount, $50 or more above it and a quarter above anything it ever charged.
@@ -389,6 +389,17 @@ export function oddCharges(transactions: Transaction[], today: string, reviewed:
         return;
       }
     }
+    // A price rise (web: the same rule): a fixed price that held for two charges, then a higher one, on a monthly or yearly rhythm; a jump past three times
+    // the old price is left to "big" above.
+    if (before.length >= 2) {
+      const older = before[before.length - 2]!;
+      const prev = before[before.length - 1]!;
+      const gapsOk = (cadence: (typeof CADENCES)[number]) => [daysBetween(older.date, prev.date), daysBetween(prev.date, latest.date)].every((gap) => gap >= cadence.low && gap <= cadence.high);
+      if (CADENCES.some(gapsOk) && sameAmount(older.amount, prev.amount) && latest.amount > prev.amount && !sameAmount(latest.amount, prev.amount) && latest.amount <= prev.amount * 3) {
+        found.push({ id, kind: "rise", payee: latest.payee, amount: latest.amount, date: latest.date, usual: prev.amount, key });
+        return;
+      }
+    }
     const monthly = CADENCES[0] as (typeof CADENCES)[number];
     if (charges.length === monthly.needs) {
       const gaps = charges.slice(1).map((charge, index) => daysBetween(charges[index]?.date ?? charge.date, charge.date));
@@ -396,6 +407,27 @@ export function oddCharges(transactions: Transaction[], today: string, reviewed:
     }
   });
   return found.sort((a, b) => b.date.localeCompare(a.date) || b.amount - a.amount);
+}
+
+// Monthly charges that repeat in the ledger but whose budget line is not set up as a bill (web: billSuggestions in lib/recurring-charges.js): each would set
+// the line's due day to the day of month it usually charges. One per line (the largest charge); "not a bill" lines, dismissed payees and payees hidden from the
+// repeating list are left out.
+export type BillSuggestion = { key: string; payee: string; amount: number; dueDay: number; lineId: string; lineName: string; planned: number };
+export function billSuggestions(transactions: Transaction[], lines: Array<{ id: string; name: string; planned?: number; dueDay?: number | null; recurringBill?: { enabled?: boolean } | null; notABill?: boolean }>, today: string, dismissed: string[] = [], hidden: string[] = []): BillSuggestion[] {
+  const skip = new Set([...dismissed, ...hidden]);
+  const byLine = new Map(lines.map((line) => [line.id, line]));
+  const latestLine = new Map<string, string>();
+  transactions.filter((row) => row && row.lineId && row.date && row.date <= today && Number(row.amount) > 0)
+    .sort((a, b) => a.date.localeCompare(b.date)).forEach((row) => latestLine.set(payeeKey(String(row.payee || "")), row.lineId));
+  const best = new Map<string, BillSuggestion>();
+  repeatingCharges(transactions, today).filter((item) => item.cadence === "monthly" && !skip.has(item.key)).forEach((item) => {
+    const line = byLine.get(latestLine.get(item.key) ?? "");
+    if (!line || line.dueDay || line.recurringBill?.enabled || line.notABill) return;
+    const suggestion: BillSuggestion = { key: item.key, payee: item.payee, amount: item.amount, dueDay: Math.min(28, Math.max(1, Number(item.lastDate.slice(8, 10)) || 1)), lineId: line.id, lineName: line.name, planned: Number(line.planned || 0) };
+    const current = best.get(line.id);
+    if (!current || suggestion.amount > current.amount) best.set(line.id, suggestion);
+  });
+  return [...best.values()].sort((a, b) => b.amount - a.amount);
 }
 
 // ---- Documents about to expire (web: lib/expiry.js) ----

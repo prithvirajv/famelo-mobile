@@ -75,14 +75,15 @@ import { purchaseCheck, safeToSpend } from "./src/purchaseLogic";
 import { monthEndWindow, monthEndSummary } from "./src/monthEndLogic";
 import { NOTIFICATION_ALERTS, notificationChannelsFor, notificationsSummary, setAlertChannel, toggleAlert } from "./src/notificationsLogic";
 import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
-import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
+import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, billSuggestions, expiringDocuments, expiryWhen } from "./src/outlookLogic";
+import { taxTagSummary, taxSheetRows, csvText } from "./src/taxSheetLogic";
 import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance, payslipSavingPerMonth } from "./src/forecastLogic";
 import type { ForecastEventKind, ForecastPlan, ForecastSettings } from "./src/forecastLogic";
 import { noteLinkedImages, imageContentType, photoFileName } from "./src/notePhotosLogic";
 import { guessAccountType, parseBankCsvTransactions, buildBankStreamDrafts, previewTransactionCleanup, applyTransactionCleanup, removedTransactionsCsv, cleanupSummary, draftsNeedingAi, applyAiSuggestions, autoAcceptSafeDrafts, adoptPostedRefunds, importSummary, AI_IMPORT_CHUNK_SIZE, reviewDrafts, pendingDraftCountsByAccount, acceptDraft, dismissDraft, updateDraft, clearDraftsForAccount, moveDraftToTransfer, learnFromLineChange, setPayeeRule, categoryRuleEntries, removeCategoryRule, splitRecordWithFriends, exceedsStateLimit, setCategorizationRule, displayDraftAmount, storedDraftAmount, setAccountForUnlinkedDrafts, clearHistorySuggestions, sortDrafts, planBulkTransfers, planBulkLedgerTransfers, draftsAfterPairs, planBulkDuplicateSkips, transferRepeatOf, findDuplicateTransfer, planDuplicateTransferRemoval, planPaycheckLearning, applyPaycheckLearning, rememberRemovedRow, REMOVAL_REASONS, removalRuleKeys, setRemovalRule, removeRemovalRule, rememberRemovalReason, depositWorthAsking, planSalaryLearning, learnSalaryFromRemovedDeposit, startPaycheckFromRemovedDeposit, learnFromBulkLineChange, learnedExamples, learnedAccountExamples, applyBulkTransfers, applyBulkLedgerTransfers, applyBulkDuplicateSkips } from "./src/bankStreamLogic";
 import type { DraftReview, DraftSortField, FriendShare, IouSource, ParsedBankRow, SplitWithFriendsOptions } from "./src/bankStreamLogic";
 import type { LedgerSortField, RecurringRepeat } from "./src/budgetLogic";
-import { markNotABill, addCategory, addLine, updateLine, budgetDeletionImpact, deleteBudgetLines, allBudgetLines, lineSnapshot, makeTransaction, transactionAssignmentLabel, addTagsDeduped, removeTag, tagSuggestions, setTransactionTags, splitEditorInitialRows, splitRemaining, canSaveSplit, applySplit, removeSplit, applyLineToTransactions, sortLedgerEntries, filterCategoriesByOwner, ensureRecurringExpensesPosted, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, RECURRING_REPEAT_LABELS } from "./src/budgetLogic";
+import { markNotABill, addSuggestedBill, addCategory, addLine, updateLine, budgetDeletionImpact, deleteBudgetLines, allBudgetLines, lineSnapshot, makeTransaction, transactionAssignmentLabel, addTagsDeduped, removeTag, tagSuggestions, setTransactionTags, splitEditorInitialRows, splitRemaining, canSaveSplit, applySplit, removeSplit, applyLineToTransactions, sortLedgerEntries, filterCategoriesByOwner, ensureRecurringExpensesPosted, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, RECURRING_REPEAT_LABELS } from "./src/budgetLogic";
 
 type Tab = "home" | "budget" | "calendar" | "notes" | "journal" | "plan" | "documents" | "meals" | "more";
 const tabs: Array<{ id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
@@ -1170,7 +1171,7 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
       <Text style={styles.cardTitle}>{odd.length === 1 ? "A charge worth a look" : `${odd.length} charges worth a look`}</Text>
       {odd.map((item) => <View key={item.id} style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
         <Text style={styles.rowTitle}>{item.payee}</Text>
-        <Text style={styles.rowDetail}>{shortDay(item.date)} · {item.kind === "big" ? `${exactMoney(item.amount, currency)}, usually about ${exactMoney(item.usual, currency)}` : `${exactMoney(item.amount, currency)}, now the third month running. A new subscription?`}</Text>
+        <Text style={styles.rowDetail}>{shortDay(item.date)} · {item.kind === "big" ? `${exactMoney(item.amount, currency)}, usually about ${exactMoney(item.usual, currency)}` : item.kind === "rise" ? `price up to ${exactMoney(item.amount, currency)}, from ${exactMoney(item.usual, currency)}` : `${exactMoney(item.amount, currency)}, now the third month running. A new subscription?`}</Text>
         <Pressable style={styles.secondarySmall} onPress={() => markOddFine(item.id)}><Text style={styles.secondaryButtonText}>That's fine</Text></Pressable>
       </View>)}
     </Card> : null}
@@ -4235,6 +4236,40 @@ function FriendListRow({ friend, onEmailChange }: { friend: Friend; onEmailChang
   </View>;
 }
 
+// Reports > Year: the year's tagged transactions by tag (web: the Tax sheet card), shared as a CSV for a tax preparer.
+function TaxSheetCard({ state, year }: { state: HouseholdState; year: number }) {
+  const currency = state.household.currency;
+  const tags = taxTagSummary(state.transactions, year);
+  const share = async (which: string) => {
+    const names = new Map(state.budget.categories.flatMap((category) => category.lines).map((line) => [line.id, line.name] as const));
+    const text = csvText(taxSheetRows(state.transactions, year, { tags: which === "*" ? [] : [which], lineName: (id) => names.get(id ?? "") ?? "" }));
+    const name = which === "*" ? `tax-sheet-${year}.csv` : `tax-${year}-${which.replace(/[^a-z0-9]+/g, "-")}.csv`;
+    try {
+      if (Platform.OS === "ios" && FileSystem.cacheDirectory) {
+        const uri = `${FileSystem.cacheDirectory}${name}`;
+        await FileSystem.writeAsStringAsync(uri, text);
+        await Share.share({ url: uri, title: name });
+      } else {
+        await Share.share({ title: name, message: text });
+      }
+    } catch (cause) {
+      Alert.alert("Couldn't share the tax sheet", cause instanceof Error ? cause.message : "Unknown error");
+    }
+  };
+  return <Card>
+    <Text style={styles.label}>TAX TIME</Text>
+    <Text style={styles.cardTitle}>Tax sheet for {year}</Text>
+    {tags.length ? <>
+      <Text style={styles.muted}>Your tagged transactions from {year}, by tag. A transaction with two tags shows under both, so do not add the tags together.</Text>
+      {tags.map((entry) => <View key={entry.tag}>
+        <Row title={entry.tag} detail={`${entry.count} transaction${entry.count === 1 ? "" : "s"}`} value={exactMoney(entry.total, currency)} />
+        <Pressable accessibilityLabel={`Share the ${entry.tag} tax sheet`} style={styles.secondarySmall} onPress={() => void share(entry.tag)}><Text style={styles.secondaryButtonText}>Share {entry.tag}</Text></Pressable>
+      </View>)}
+      <Pressable style={styles.primaryButton} onPress={() => void share("*")}><Text style={styles.primaryButtonText}>Share all tags (CSV)</Text></Pressable>
+    </> : <Text style={styles.muted}>Tag transactions in Activity (for example charity, medical or work) and they are added up here by tag, ready to share as a spreadsheet for your tax preparer.</Text>}
+  </Card>;
+}
+
 function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void }) {
   const currency = state.household.currency;
   const currentMonth = state.budget.month;
@@ -4341,6 +4376,8 @@ function Reports({ state, onBack }: { state: HouseholdState; onBack: () => void 
         {reviewData.monthsWithData < 12 ? <Text style={styles.muted}>Based on the {reviewData.monthsWithData} month{reviewData.monthsWithData === 1 ? "" : "s"} of {reviewData.year} that have data.</Text> : null}
       </>}
     </Card> : null}
+
+    {scopeType === "year" ? <TaxSheetCard state={state} year={Number(scopeYear) || new Date().getFullYear()} /> : null}
 
     <Card>
       <Text style={styles.cardTitle}>Category report</Text>
@@ -5666,6 +5703,38 @@ function AffordCard({ state }: { state: HouseholdState }) {
   </Card>;
 }
 
+// Bills: monthly repeating charges whose budget line has no due day (web: the "Set up" card). One tap makes the line a bill, with Undo.
+function BillSuggestionsCard({ state, onSave }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void> }) {
+  const currency = state.household.currency;
+  const lines = state.budget.categories.flatMap((category) => category.lines);
+  const rows = billSuggestions(state.transactions, lines, localDateKey(), state.goals?.dismissedBillSuggestions || [], state.goals?.hiddenRepeating || []).slice(0, 5);
+  if (!rows.length) return null;
+  const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] || "th"}`;
+  const add = (row: (typeof rows)[number]) => {
+    const line = lines.find((item) => item.id === row.lineId);
+    if (!line) return;
+    const before = { dueDay: line.dueDay ?? null, planned: line.planned, notABill: Boolean(line.notABill) };
+    void onSave(addSuggestedBill(state, row.lineId, row.dueDay, row.amount));
+    offerUndo(`${row.lineName} is now a bill, due around the ${ordinal(row.dueDay)}.`, (current) => ({ ...current, budget: { ...current.budget, categories: current.budget.categories.map((category) => ({ ...category, lines: category.lines.map((item) => { if (item.id !== row.lineId) return item; const { notABill: _flag, ...rest } = item; return { ...rest, dueDay: before.dueDay, planned: before.planned, ...(before.notABill ? { notABill: true } : {}) }; }) })) } }));
+  };
+  const dismiss = (key: string) => {
+    void onSave({ ...state, goals: { ...(state.goals || {}), dismissedBillSuggestions: [...(state.goals?.dismissedBillSuggestions || []), key].slice(-200) } });
+    offerUndo("Got it, it will not be suggested again.", (current) => ({ ...current, goals: { ...(current.goals || {}), dismissedBillSuggestions: (current.goals?.dismissedBillSuggestions || []).filter((item) => item !== key) } }));
+  };
+  return <Card>
+    <Text style={styles.label}>SET UP</Text>
+    <Text style={styles.cardTitle}>{rows.length === 1 ? "A repeating charge that is not a bill yet" : `${rows.length} repeating charges that are not bills yet`}</Text>
+    <Text style={styles.muted}>These charge about once a month but their budget line has no due day, so the cash outlook and Safe to spend do not count them ahead of time.</Text>
+    {rows.map((row) => <View key={row.key}>
+      <Row title={row.payee} detail={`about ${money(row.amount, currency)} a month · budget line ${row.lineName} · usually around the ${ordinal(row.dueDay)}`} value="" />
+      <View style={styles.choiceRow}>
+        <Pressable accessibilityLabel={`Add ${row.payee} as a bill`} style={styles.secondarySmall} onPress={() => add(row)}><Text style={styles.secondaryButtonText}>Add as a bill</Text></Pressable>
+        <Pressable accessibilityLabel={`${row.payee} is not a bill`} style={styles.secondarySmall} onPress={() => dismiss(row.key)}><Text style={styles.secondaryButtonText}>Not a bill</Text></Pressable>
+      </View>
+    </View>)}
+  </Card>;
+}
+
 function RepeatingChargesCard({ state, user, onSave }: { state: HouseholdState; user: User; onSave: (next: HouseholdState) => Promise<void> }) {
   const currency = state.household.currency;
   const [all, setAll] = useState(false);
@@ -5797,9 +5866,9 @@ function Bills({ state, user, onSave, onBack, onOpenBudget }: { state: Household
   const notABill = (lineId: string, name: string) => {
     const line = state.budget.categories.flatMap((category) => category.lines).find((item) => item.id === lineId);
     if (!line) return;
-    const before = { dueDay: line.dueDay ?? null, enabled: Boolean(line.recurringBill?.enabled) };
+    const before = { dueDay: line.dueDay ?? null, enabled: Boolean(line.recurringBill?.enabled), notABill: Boolean(line.notABill) };
     void onSave(markNotABill(state, lineId));
-    offerUndo(`${name} is no longer listed as a bill.`, (current) => ({ ...current, budget: { ...current.budget, categories: current.budget.categories.map((category) => ({ ...category, lines: category.lines.map((item) => item.id !== lineId ? item : { ...item, dueDay: before.dueDay, ...(item.recurringBill ? { recurringBill: { ...item.recurringBill, enabled: before.enabled } } : {}) }) })) } }));
+    offerUndo(`${name} is no longer listed as a bill.`, (current) => ({ ...current, budget: { ...current.budget, categories: current.budget.categories.map((category) => ({ ...category, lines: category.lines.map((item) => { if (item.id !== lineId) return item; const { notABill: _flag, ...rest } = item; return { ...rest, dueDay: before.dueDay, ...(before.notABill ? { notABill: true } : {}), ...(item.recurringBill ? { recurringBill: { ...item.recurringBill, enabled: before.enabled } } : {}) }; }) })) } }));
   };
   const currency = state.household.currency;
   const today = new Date().getDate();
@@ -5834,6 +5903,7 @@ function Bills({ state, user, onSave, onBack, onOpenBudget }: { state: Household
         <Pressable accessibilityLabel={`${bill.name} is not a bill`} style={styles.secondarySmall} onPress={() => notABill(bill.id, bill.name)}><Text style={styles.secondaryButtonText}>Not a bill</Text></Pressable>
       </View>) : <Text style={styles.muted}>No bills match this filter.</Text>}
     </Card>
+    <BillSuggestionsCard state={state} onSave={onSave} />
     <RepeatingChargesCard state={state} user={user} onSave={onSave} />
     <Card>
       <Text style={styles.cardTitle}>By category</Text>
