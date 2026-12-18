@@ -136,6 +136,28 @@ export type AccountBalanceContext = {
 // historical trends). Ported verbatim from the web app; see the inline
 // comments below for the two easiest-to-get-backwards parts: the liability
 // vs. cash formula, and the IOU direction/settlement asymmetry.
+// Money taken out of a payslip before it reaches the bank (a 401(k), an ESPP) and paid into another account (web: paycheckContributionsInto).
+// Each pay date on or after "since" adds the amount; the paycheck's own amount stays what lands in the bank.
+function paycheckContributionsInto(accountId: string, paychecks: Paycheck[], paycheckOccurrences: Array<{ seriesId: string; date: string }>, referenceDateKey: string): number {
+  let total = 0;
+  paychecks.forEach((paycheck) => {
+    (paycheck.contributions || []).forEach((contribution) => {
+      if (contribution.accountId !== accountId) return;
+      const since = contribution.since || "";
+      const amount = Number(contribution.amount || 0);
+      if (!(amount > 0)) return;
+      if (["once", "bonus"].includes(paycheck.recurrence || "once")) {
+        if (paycheck.date && paycheck.date <= referenceDateKey && (!since || paycheck.date >= since)) total += amount;
+        return;
+      }
+      paycheckOccurrences.forEach((occurrence) => {
+        if (occurrence.seriesId === paycheck.id && occurrence.date <= referenceDateKey && (!since || occurrence.date >= since)) total += amount;
+      });
+    });
+  });
+  return total;
+}
+
 // The account's own money: opening balance plus its ledger, deposits and transfers. For an account that holds investments (holdingsGroupId) this
 // is only the uninvested cash.
 export function accountCashBalance(accountId: string, context: AccountBalanceContext, referenceDateKey: string): number {
@@ -156,7 +178,7 @@ export function accountCashBalance(accountId: string, context: AccountBalanceCon
   const recurringDeposits = paycheckOccurrences
     .filter((occurrence) => occurrence.depositAccountId === accountId && occurrence.date <= referenceDateKey)
     .reduce((sum, occurrence) => sum + Number(occurrence.amount || 0), 0);
-  const deposits = oneTimeDeposits + recurringDeposits;
+  const deposits = oneTimeDeposits + recurringDeposits + paycheckContributionsInto(accountId, paychecks, paycheckOccurrences, referenceDateKey);
   const transfersOut = transfers
     .filter((transfer) => transfer.fromAccountId === accountId && transfer.date <= referenceDateKey)
     .reduce((sum, transfer) => sum + Number(transfer.amount || 0), 0);

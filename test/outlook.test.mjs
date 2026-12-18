@@ -70,3 +70,15 @@ test("the phone screens are reachable and wired to the looking-ahead logic", asy
   assert.match(app, /expiryReminders: !plans\.expiryReminders/);
   assert.match(app, /emergencyFund\(bankCash, recentSpending,/);
 });
+
+test("payslip contributions add to their account from the start date, like web", async () => {
+  const { accountBalance } = await import("../src/wealthLogic.ts");
+  const context = {
+    accounts: [{ id: "bank", name: "Checking", type: "checking", openingBalance: 0 }, { id: "k", name: "401k", type: "investment", openingBalance: 100 }],
+    transactions: [], transfers: [], ious: [], assets: [],
+    paychecks: [{ id: "p", date: "2026-11-20", amount: 2000, recurrence: "biweekly", depositAccountId: "bank", assignedLineIds: [], contributions: [{ id: "c", accountId: "k", amount: 500, since: "2026-12-01" }] }],
+    paycheckOccurrences: ["2026-11-20", "2026-12-04", "2026-12-18"].map((date, i) => ({ id: `o${i}`, seriesId: "p", date, amount: 2000, depositAccountId: "bank" }))
+  };
+  assert.equal(accountBalance("k", context, "2026-12-31"), 1100);
+  assert.equal(accountBalance("bank", context, "2026-12-31"), 6000);
+});

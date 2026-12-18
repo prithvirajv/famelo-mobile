@@ -114,6 +114,8 @@ export type PaycheckRecurrence = "once" | "bonus" | "weekly" | "biweekly" | "mon
 export type Paycheck = {
   id: string; date: string; name: string; amount: number; recurrence: PaycheckRecurrence;
   endDate?: string; assignedLineIds: string[]; depositAccountId?: string;
+  // Taken out of the payslip before the bank and paid into another account (401(k), ESPP): each pay date from "since" adds the amount there.
+  contributions?: Array<{ id: string; accountId: string; amount: number; since: string }>;
   // Self-healing materialization watermark (see ensurePaycheckOccurrencesGenerated on web) - not
   // meant to be hand-edited by the client, just preserved on save.
   generatedThroughDate?: string; generatedRecurrence?: string; generatedAnchorDate?: string; generatedEndDate?: string;
