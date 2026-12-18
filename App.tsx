@@ -6381,3 +6381,6 @@ const buildStyles = () => StyleSheet.create({
 });
 // Rebuilt by applyColorTheme() when the appearance changes; every screen reads it at render time.
 let styles = buildStyles();
+
+// Named so test/screens-smoke.test.mjs can draw each screen with sample data and catch a crash before a person does.
+export { Home, Budget, Calendar, Meals, Notes, Reports, Wealth, Paychecks, Bills, More, ForecastScreen, Decisions, BankStream, SharedExpenses, Recipes, SharingScreen, ProfileScreen, TaxSheetCard, CollapsibleCard, LockScreen, Plan, Journal, InvestmentsScreen, HelpScreen };
