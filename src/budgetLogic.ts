@@ -410,3 +410,17 @@ export function addSuggestedBill(state: HouseholdState, lineId: string, dueDay: 
     return { ...rest, dueDay, planned: Number(line.planned) > 0 ? line.planned : Math.round(amount) };
   }) })) } };
 }
+
+// Where a month's income is allocated (the web's Flow card): what is left unplanned, and each category's planned total with its share of income,
+// largest first. Categories with nothing planned are left out. Same arithmetic as budgetEnvelopeFlowHtml() in the web app.
+export function budgetFlow(categories: Array<{ name: string; lines: Array<{ planned?: number | string }> }> | null | undefined, income: number | string | null | undefined): { unallocated: number; categories: Array<{ name: string; planned: number; share: number }> } {
+  const total = Number(income) || 0;
+  const rows = (categories || []).map((category) => ({ name: category.name, planned: (category.lines || []).reduce((sum, line) => sum + Number(line.planned || 0), 0) }))
+    .filter((category) => category.planned > 0)
+    .sort((a, b) => b.planned - a.planned || a.name.localeCompare(b.name));
+  const planned = rows.reduce((sum, row) => sum + row.planned, 0);
+  return {
+    unallocated: Math.round((total - planned) * 100) / 100,
+    categories: rows.map((row) => ({ name: row.name, planned: Math.round(row.planned * 100) / 100, share: total > 0 ? Math.round((row.planned / total) * 100) : 0 }))
+  };
+}

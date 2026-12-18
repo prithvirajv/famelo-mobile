@@ -86,7 +86,7 @@ import { noteLinkedImages, imageContentType, photoFileName } from "./src/notePho
 import { guessAccountType, parseBankCsvTransactions, buildBankStreamDrafts, previewTransactionCleanup, applyTransactionCleanup, removedTransactionsCsv, cleanupSummary, draftsNeedingAi, applyAiSuggestions, autoAcceptSafeDrafts, adoptPostedRefunds, importSummary, AI_IMPORT_CHUNK_SIZE, reviewDrafts, pendingDraftCountsByAccount, acceptDraft, dismissDraft, updateDraft, clearDraftsForAccount, moveDraftToTransfer, learnFromLineChange, setPayeeRule, categoryRuleEntries, removeCategoryRule, splitRecordWithFriends, exceedsStateLimit, setCategorizationRule, displayDraftAmount, storedDraftAmount, setAccountForUnlinkedDrafts, clearHistorySuggestions, sortDrafts, planBulkTransfers, planBulkLedgerTransfers, draftsAfterPairs, planBulkDuplicateSkips, transferRepeatOf, findDuplicateTransfer, planDuplicateTransferRemoval, planPaycheckLearning, applyPaycheckLearning, rememberRemovedRow, REMOVAL_REASONS, removalRuleKeys, setRemovalRule, removeRemovalRule, rememberRemovalReason, depositWorthAsking, planSalaryLearning, learnSalaryFromRemovedDeposit, startPaycheckFromRemovedDeposit, learnFromBulkLineChange, learnedExamples, learnedAccountExamples, applyBulkTransfers, applyBulkLedgerTransfers, applyBulkDuplicateSkips } from "./src/bankStreamLogic";
 import type { DraftReview, DraftSortField, FriendShare, IouSource, ParsedBankRow, SplitWithFriendsOptions } from "./src/bankStreamLogic";
 import type { LedgerSortField, RecurringRepeat } from "./src/budgetLogic";
-import { markNotABill, addSuggestedBill, tagTransactions, restoreTransactionTags, setLinePlanned, addCategory, addLine, updateLine, budgetDeletionImpact, deleteBudgetLines, allBudgetLines, lineSnapshot, makeTransaction, transactionAssignmentLabel, addTagsDeduped, removeTag, tagSuggestions, setTransactionTags, splitEditorInitialRows, splitRemaining, canSaveSplit, applySplit, removeSplit, applyLineToTransactions, sortLedgerEntries, filterCategoriesByOwner, ensureRecurringExpensesPosted, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, RECURRING_REPEAT_LABELS } from "./src/budgetLogic";
+import { budgetFlow, markNotABill, addSuggestedBill, tagTransactions, restoreTransactionTags, setLinePlanned, addCategory, addLine, updateLine, budgetDeletionImpact, deleteBudgetLines, allBudgetLines, lineSnapshot, makeTransaction, transactionAssignmentLabel, addTagsDeduped, removeTag, tagSuggestions, setTransactionTags, splitEditorInitialRows, splitRemaining, canSaveSplit, applySplit, removeSplit, applyLineToTransactions, sortLedgerEntries, filterCategoriesByOwner, ensureRecurringExpensesPosted, addRecurringExpense, updateRecurringExpense, deleteRecurringExpense, RECURRING_REPEAT_LABELS } from "./src/budgetLogic";
 
 type Tab = "home" | "budget" | "calendar" | "notes" | "journal" | "plan" | "documents" | "meals" | "more";
 const tabs: Array<{ id: Tab; label: string; icon: keyof typeof Ionicons.glyphMap }> = [
@@ -1642,6 +1642,7 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
   const visibleTransactions = showAllTx ? orderedTransactions : orderedTransactions.slice(0, 15);
   const accountName = (id?: string) => (state.accounts || []).find((account) => account.id === id)?.name;
 
+  const flow = budgetFlow(state.budget.categories, state.budget.income);
   return <Page><Title eyebrow="BUDGET">{formatMonthLabel(state.budget.month)}</Title>
     <View style={styles.dayNavRow}>
       <Pressable style={styles.planStepperButton} onPress={() => goToMonth(shiftMonthKey(state.budget.month, -1))} accessibilityLabel="Previous month"><Ionicons name="chevron-back" size={18} color={colors.text} /></Pressable>
@@ -1658,6 +1659,10 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
       <Text style={styles.muted}>Calculated from your paychecks for this month.</Text>
       <Pressable style={styles.secondarySmall} onPress={onOpenPaychecks}><Text style={styles.secondaryButtonText}>Manage in Paychecks</Text></Pressable>
     </Card>
+    {flow.categories.length ? <CollapsibleCard id="budget.flow" label="FLOW" title="Where this month's income is allocated" startCollapsed={false} summary={`${money(flow.unallocated, currency)} unallocated`}>
+      <Row title="Unallocated" detail={flow.unallocated < 0 ? "Planned more than your income" : "Not planned yet"} value={money(flow.unallocated, currency)} />
+      {flow.categories.map((entry) => <Row key={entry.name} title={entry.name} detail={`${entry.share}% of income`} value={money(entry.planned, currency)} />)}
+    </CollapsibleCard> : null}
 
     <Card>
       <Text style={styles.cardTitle}>{editingTxIndex !== null ? "Edit transaction" : "Add transaction"}</Text>
@@ -2180,7 +2185,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
         }}><Text style={styles.secondaryButtonText}>Paid</Text></Pressable>
       </View>);
     })()}
-  </Card> : null}<Card><Text style={styles.cardTitle}>Chore rotation</Text>{state.calendar.chores.map((item, index) => {
+  </Card> : null}<CollapsibleCard id="calendar.rotation" label="CHORES" title="Chore rotation" startCollapsed summary={`${state.calendar.chores.length} chore${state.calendar.chores.length === 1 ? "" : "s"}`}>{state.calendar.chores.map((item, index) => {
     if (!matchesOwnerFilter(item, filterOwner)) return null;
     const occurrence = currentChoreOccurrenceDate(item);
     const assignees = effectiveAssignees(item);
@@ -2195,7 +2200,7 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
         : <Text style={styles.rowDetail}>{choreCompletedKeys(item, occurrence).length}/{assignees.length} done</Text>) : null}
       <Pressable onPress={() => deleteChore(index)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
     </View>;
-  })}</Card>
+  })}</CollapsibleCard>
     {importDrafts ? <Card>
       <Text style={styles.cardTitle}>Import preview</Text>
       {importNote ? <Text style={styles.muted}>{importNote}</Text> : null}
@@ -2215,15 +2220,15 @@ function Calendar({ state, access, user, onSave }: { state: HouseholdState; acce
         <Pressable style={styles.secondarySmall} onPress={() => setImportDrafts(null)}><Text style={styles.secondaryButtonText}>Cancel</Text></Pressable>
       </View>
     </Card> : null}
-    <Card>
-      <Text style={styles.cardTitle}>Export &amp; import</Text>
+    <CollapsibleCard id="calendar.exportimport" label="CALENDAR" title="Export and import" startCollapsed summary="Share as .ics or .csv, or import a file">
       <Text style={styles.muted}>Share your calendar as an .ics (works with Apple, Google and Outlook calendars) or .csv file, or import one - including files exported from the web app.</Text>
-      <View style={styles.actionRow}>
-        <Pressable style={styles.secondarySmall} onPress={() => void exportCalendar("ics")}><Text style={styles.secondaryButtonText}>Export .ics</Text></Pressable>
-        <Pressable style={styles.secondarySmall} onPress={() => void exportCalendar("csv")}><Text style={styles.secondaryButtonText}>Export .csv</Text></Pressable>
-      </View>
+      <Pressable accessibilityLabel="Export the calendar" style={styles.secondarySmall} onPress={() => Alert.alert("Export the calendar", "Which file?", [
+        { text: ".ics (Apple, Google, Outlook)", onPress: () => void exportCalendar("ics") },
+        { text: ".csv spreadsheet", onPress: () => void exportCalendar("csv") },
+        { text: "Cancel", style: "cancel" }
+      ])}><Text style={styles.secondaryButtonText}>Export</Text></Pressable>
       <Pressable style={styles.secondarySmall} onPress={() => void pickImportFile()}><Text style={styles.secondaryButtonText}>Import from a file</Text></Pressable>
-    </Card></Page>;
+    </CollapsibleCard></Page>;
 }
 
 function Meals({ state, onSave, onOpenRecipes }: { state: HouseholdState; onSave: (next: HouseholdState) => Promise<void>; onOpenRecipes: () => void }) {
@@ -6295,8 +6300,7 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
       }) : <Text style={styles.muted}>No paychecks yet</Text>}
     </Card>
 
-    <Card>
-      <Text style={styles.cardTitle}>Add paycheck/income</Text>
+    <CollapsibleCard id="paychecks.add" label="PAYCHECKS" title="Add paycheck/income" startCollapsed summary="Name, amount, pay dates">
       <Text style={styles.label}>Name</Text>
       <TextInput style={styles.input} value={newName} onChangeText={setNewName} placeholder="Jordan's salary" />
       <Text style={styles.label}>Amount</Text>
@@ -6323,7 +6327,7 @@ function Paychecks({ state, onSave, onBack }: { state: HouseholdState; onSave: (
         </View>
       </View> : null}
       <Pressable style={styles.primaryButton} onPress={() => void submitAddPaycheck()}><Text style={styles.primaryButtonText}>Add paycheck</Text></Pressable>
-    </Card>
+    </CollapsibleCard>
   </Page>;
 }
 
