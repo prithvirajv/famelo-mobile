@@ -389,6 +389,19 @@ export function markNotABill(state: HouseholdState, lineId: string): HouseholdSt
   return { ...state, budget: { ...state.budget, categories: state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => line.id !== lineId ? line : { ...line, dueDay: null, notABill: true, ...(line.recurringBill ? { recurringBill: { ...line.recurringBill, enabled: false } } : {}) }) })) } };
 }
 
+// Tax suggestions: add a tag to the transactions at these positions; the previous tags come back with restoreTransactionTags (Undo).
+export function tagTransactions(state: HouseholdState, indexes: number[], tag: string): HouseholdState {
+  const chosen = new Set(indexes);
+  return { ...state, transactions: state.transactions.map((transaction, index) => chosen.has(index) ? { ...transaction, tags: [...(transaction.tags || []), tag] } : transaction) };
+}
+export function restoreTransactionTags(state: HouseholdState, before: Array<[number, string[]]>): HouseholdState {
+  const map = new Map(before);
+  return { ...state, transactions: state.transactions.map((transaction, index) => map.has(index) ? { ...transaction, tags: map.get(index) } : transaction) };
+}
+export function setLinePlanned(state: HouseholdState, lineId: string, planned: number): HouseholdState {
+  return { ...state, budget: { ...state.budget, categories: state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => line.id === lineId ? { ...line, planned } : line) })) } };
+}
+
 // "Add as a bill" on a suggestion: the line gets the due day (and a planned amount when it had none), and is no longer marked "not a bill".
 export function addSuggestedBill(state: HouseholdState, lineId: string, dueDay: number, amount: number): HouseholdState {
   return { ...state, budget: { ...state.budget, categories: state.budget.categories.map((category) => ({ ...category, lines: category.lines.map((line) => {

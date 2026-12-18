@@ -21,3 +21,7 @@ export function lockUnavailableReason(support: LockSupport): string {
 }
 
 export const parseAppLockSetting = (stored: string | null | undefined): boolean => stored === "on";
+
+// While the lock is on, the app hides its content as soon as it is no longer the front app, so the phone's app switcher shows a blank card instead of
+// balances. (iOS reports "inactive" just before the snapshot; Android goes straight to "background".)
+export const shouldCoverScreen = (enabled: boolean, appState: string): boolean => enabled && appState !== "active";

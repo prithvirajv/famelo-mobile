@@ -183,7 +183,7 @@ export type HouseholdState = {
   decisions: Decision[];
   meals: { recipes: Recipe[]; plannedWeek: PlannedMeal[]; savedWeeks?: string[]; nutritionGoals?: { calories: number; protein: number }; selectedWeekByMonth?: Record<string, number>; feedback?: string; groceryEstimate?: number };
   // forecast, cashOutlook and hiddenRepeating are the choices behind Forecast and the cash outlook, shared with web.
-  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; reviewedCharges?: string[]; monthEndSeen?: string[]; dismissedBillSuggestions?: string[]; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
+  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; reviewedCharges?: string[]; monthEndSeen?: string[]; dismissedBillSuggestions?: string[]; dismissedTaxTags?: string[]; dismissedBillDrift?: string[]; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
   ious: Iou[];
   friends?: Friend[];
   accounts: Account[];

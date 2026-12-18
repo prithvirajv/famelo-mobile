@@ -430,6 +430,45 @@ export function billSuggestions(transactions: Transaction[], lines: Array<{ id: 
   return [...best.values()].sort((a, b) => b.amount - a.amount);
 }
 
+// Bills whose plan is lower than what they cost in each of the last three full months (web: billDrift in lib/recurring-charges.js).
+export type BillDrift = { lineId: string; name: string; planned: number; suggested: number; months: number[] };
+function driftMonthKeys(today: string): string[] {
+  const [year = 0, month = 1] = today.slice(0, 7).split("-").map(Number);
+  return [1, 2, 3].map((back) => {
+    const index = year * 12 + (month - 1) - back;
+    return `${Math.floor(index / 12)}-${String((index % 12) + 1).padStart(2, "0")}`;
+  });
+}
+function driftLineAmount(row: Transaction, lineId: string): number {
+  if (Array.isArray(row.splits) && row.splits.length) return row.splits.filter((split) => split.lineId === lineId).reduce((sum, split) => sum + (Number(split.amount) || 0), 0);
+  return row.lineId === lineId ? Number(row.amount) || 0 : 0;
+}
+export function billDrift(transactions: Transaction[], lines: Array<{ id: string; name: string; planned?: number; dueDay?: number | null; recurringBill?: { enabled?: boolean } | null; notABill?: boolean }>, today: string, dismissed: string[] = []): BillDrift[] {
+  const months = driftMonthKeys(today);
+  const skip = new Set(dismissed);
+  const found: BillDrift[] = [];
+  lines.forEach((line) => {
+    const planned = Number(line.planned) || 0;
+    if (!(planned > 0) || line.notABill || !(line.dueDay || line.recurringBill?.enabled)) return;
+    const totals = months.map((month) => transactions.filter((row) => row && !row.notSpending && String(row.date || "").startsWith(month)).reduce((sum, row) => sum + driftLineAmount(row, line.id), 0));
+    if (!totals.every((total) => total >= planned * 1.05 && total >= planned + 2)) return;
+    const suggested = Math.round(median(totals));
+    if (suggested <= planned || skip.has(`${line.id}:${suggested}`)) return;
+    found.push({ lineId: line.id, name: line.name, planned, suggested, months: totals.map((total) => Math.round(total * 100) / 100) });
+  });
+  return found.sort((a, b) => (b.suggested - b.planned) - (a.suggested - a.planned) || a.name.localeCompare(b.name));
+}
+
+// Yearly charges that come round again within `days`, soonest first (web: yearlyAhead).
+export type YearlyAhead = { key: string; payee: string; amount: number; nextDate: string; daysAway: number };
+export function yearlyAhead(transactions: Transaction[], today: string, hidden: string[] = [], days = 90): YearlyAhead[] {
+  const skip = new Set(hidden);
+  const limit = new Date(Date.parse(today) + days * 86400000).toISOString().slice(0, 10);
+  return repeatingCharges(transactions, today).filter((item) => item.cadence === "yearly" && !skip.has(item.key) && item.nextDate && item.nextDate >= today && item.nextDate <= limit)
+    .map((item) => ({ key: item.key, payee: item.payee, amount: item.amount, nextDate: item.nextDate as string, daysAway: daysBetween(today, item.nextDate as string) }))
+    .sort((a, b) => a.nextDate.localeCompare(b.nextDate) || b.amount - a.amount);
+}
+
 // ---- Documents about to expire (web: lib/expiry.js) ----
 export function expiringDocuments<D extends { id: string; name: string; expiryDate?: string | null; status?: string }>(documents: D[] | undefined, today: string) {
   return (documents || [])
