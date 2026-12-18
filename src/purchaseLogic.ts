@@ -67,3 +67,21 @@ export function purchaseCheck({ price, days = [], floor = 0, line = null, monthL
   const most = caps.length ? Math.max(0, Math.round(Math.min(...caps) * 100) / 100) : null;
   return { verdict: worst, headline, checks, safeDate: safe, mostToday: most };
 }
+
+// "Safe to spend today" (web: safeToSpend in lib/can-we-afford.js): how much could leave checking today and still keep every day of the outlook at or above
+// the floor, with the low point it comes from. days come from the cash outlook, each with the events landing that day.
+export type SafeDay = { date: string; balance: number; events?: Array<{ label: string; amount: number }> };
+export type SafeToSpend = { amount: number; short: number; lowDate: string; lowBalance: number; floor: number; today: number; because: { label: string; amount: number } | null };
+
+export function safeToSpend({ days = [], floor = 0 }: { days?: SafeDay[]; floor?: number }): SafeToSpend | null {
+  if (!days.length) return null;
+  const low = days.reduce((best, day) => (day.balance < best.balance ? day : best), days[0]!);
+  const gap = Math.round((low.balance - floor) * 100) / 100;
+  const lowIndex = days.indexOf(low);
+  const lastOut = days.slice(Math.max(1, lowIndex - 3), lowIndex + 1).flatMap((day) => day.events || []).filter((event) => event.amount < 0).sort((a, b) => a.amount - b.amount)[0] || null;
+  return {
+    amount: Math.max(0, gap), short: gap < 0 ? Math.round(-gap * 100) / 100 : 0,
+    lowDate: low.date, lowBalance: Math.round(low.balance * 100) / 100, floor, today: Math.round(days[0]!.balance * 100) / 100,
+    because: lastOut ? { label: lastOut.label, amount: Math.abs(lastOut.amount) } : null
+  };
+}

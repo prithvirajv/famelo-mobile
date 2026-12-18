@@ -67,7 +67,9 @@ test("the phone screens are reachable and wired to the looking-ahead logic", asy
   assert.match(app, /<CashOutlookCard state=\{state\} onSave=\{onSave\} \/>/);
   assert.match(app, /cashWarning\(state, today, balanceOf\)/);
   assert.match(app, /expiringDocuments\(homeDocuments, today\)/);
-  assert.match(app, /expiryReminders: !plans\.expiryReminders/);
+  // the expiry switch is one row of Profile > Notifications now (src/notificationsLogic.ts), saved through toggleAlert
+  assert.match(app, /onSavePlans\(toggleAlert\(plans, alert\.flag\)\)/);
+  assert.match(fs.readFileSync(new URL("../src/notificationsLogic.ts", import.meta.url), "utf8"), /flag: "expiryReminders"/);
   assert.match(app, /emergencyFund\(bankCash, recentSpending,/);
 });
 

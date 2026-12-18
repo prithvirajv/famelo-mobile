@@ -71,7 +71,9 @@ import { analyzePrices } from "./src/priceLogic";
 import type { PriceGroup } from "./src/priceLogic";
 import { investmentsSummary } from "./src/investmentsLogic";
 import { aiReviewCounts, doNextList, setupChecklistVisible } from "./src/doNextLogic";
-import { purchaseCheck } from "./src/purchaseLogic";
+import { purchaseCheck, safeToSpend } from "./src/purchaseLogic";
+import { monthEndWindow, monthEndSummary } from "./src/monthEndLogic";
+import { NOTIFICATION_ALERTS, notificationChannelsFor, notificationsSummary, setAlertChannel, toggleAlert } from "./src/notificationsLogic";
 import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, expiringDocuments, expiryWhen } from "./src/outlookLogic";
 import { FORECAST_EVENT_KINDS, FORECAST_VOLATILITY, forecastSanitize, forecastNewEvent, forecastStart, forecastSavingFromHistory, runForecast, forecastChance, payslipSavingPerMonth } from "./src/forecastLogic";
@@ -508,9 +510,25 @@ function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onTh
         {passwordMessage ? <Text style={styles.muted}>{passwordMessage}</Text> : null}
       </Card>
       <Card>
-        <Text style={styles.cardTitle}>Expiring documents</Text>
-        <Text style={styles.muted}>An email and phone notification 30 days ahead, a week ahead and on the day.</Text>
-        <View style={styles.choiceRow}><Choice label={plans.expiryReminders ? "Reminders on" : "Turn reminders on"} active={Boolean(plans.expiryReminders)} onPress={() => void onSavePlans({ ...plans, expiryReminders: !plans.expiryReminders })} /></View>
+        <Text style={styles.cardTitle}>Notifications</Text>
+        <Text style={styles.muted}>{notificationsSummary(plans)}</Text>
+        {NOTIFICATION_ALERTS.map((alert) => {
+          const channels = notificationChannelsFor(plans, alert.flag);
+          const on = Boolean(plans[alert.flag]);
+          return <View key={alert.flag} style={{ marginTop: 12 }}>
+            <Text style={styles.rowTitle}>{alert.title}</Text>
+            <Text style={styles.rowDetail}>{alert.detail}</Text>
+            <View style={styles.choiceRow}>
+              <Choice label={on ? "On" : "Off"} active={on} onPress={() => void onSavePlans(toggleAlert(plans, alert.flag))} />
+              {alert.phone && on ? <>
+                <Choice label="Email" active={channels.email} onPress={() => { const next = setAlertChannel(plans, alert.flag, "email", !channels.email); if (next) void onSavePlans(next); else Alert.alert("Keep at least one", "Turn the alert off instead of switching off both."); }} />
+                <Choice label="Phone" active={channels.phone} onPress={() => { const next = setAlertChannel(plans, alert.flag, "phone", !channels.phone); if (next) void onSavePlans(next); else Alert.alert("Keep at least one", "Turn the alert off instead of switching off both."); }} />
+              </> : null}
+              {!alert.phone ? <Text style={styles.rowDetail}>Email only</Text> : null}
+            </View>
+          </View>;
+        })}
+        <Text style={styles.muted}>Emails go to {user.email}. Phone notifications need this app installed and signed in; with only Phone chosen and no app, nothing reaches you.</Text>
       </Card>
     </>}
   </Page>;
@@ -918,6 +936,17 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
     goals: (state.goals?.sinkingFunds || []).filter((fund) => fund.targetDate && Number(fund.saved || 0) < Number(fund.target || 0))
       .map((fund) => ({ name: fund.name || "Goal", left: Number(fund.target || 0) - Number(fund.saved || 0), dateLabel: shortDay(fund.targetDate as string), daysAway: daysBetween(today, fund.targetDate as string) }))
   });
+  const cashNow = cashOutlookData(state, today, balanceOf);
+  const safe = cashNow ? safeToSpend({ days: cashNow.outlook.days, floor: cashNow.settings.floor }) : null;
+  // Month-end check-in: the last days of the month, for the month being viewed, until "Got it".
+  const endWindow = monthEndWindow(today);
+  const monthEnd = (() => {
+    if (!endWindow.show || state.budget.month !== endWindow.monthKey || (state.goals?.monthEndSeen || []).includes(endWindow.monthKey)) return null;
+    const lines = state.budget.categories.flatMap((category) => category.lines).map((line) => ({ name: line.name, planned: Number(line.planned || 0), spent: spentOf(line.id), rolloverEnabled: Boolean(line.rolloverEnabled), dueDay: line.dueDay }));
+    const summary = monthEndSummary({ lines, uncategorized: aiReviewCounts(state.transactions, today).uncategorized });
+    if (!(summary.planned > 0 || summary.spent > 0)) return null;
+    return { summary, monthKey: endWindow.monthKey, when: endWindow.daysLeft === 0 ? "today" : endWindow.daysLeft === 1 ? "tomorrow" : `in ${endWindow.daysLeft} days` };
+  })();
   const setup = setupChecklistVisible(state);
   // "Check what was sorted for you": bank rows the AI could not place, and rows it placed that nobody has confirmed yet.
   const review = aiReviewRows(state.transactions, today);
@@ -1096,6 +1125,27 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
           <Text style={item.key === "cash" || item.key.startsWith("card:") ? styles.primaryButtonText : styles.secondaryButtonText}>{item.action.label}</Text>
         </Pressable>
       </View>)}
+    </Card> : null}
+    {safe ? <Card>
+      <Text style={styles.label}>SAFE TO SPEND TODAY</Text>
+      <Text style={[styles.heroValue, { color: safe.short > 0 ? colors.coral : safe.amount < 100 ? colors.gold : colors.green }]}>{safe.short > 0 ? money(0, currency) : money(safe.amount, currency)}</Text>
+      <Text style={styles.muted}>{safe.short > 0 ? "Hold off on anything extra. " : "In checking, on top of what is already coming. "}{safe.short > 0
+        ? (safe.floor > 0 ? `Checking drops ${money(safe.short, currency)} under your ${money(safe.floor, currency)} floor on ${shortDay(safe.lowDate)}.` : `Checking runs ${money(safe.short, currency)} below zero on ${shortDay(safe.lowDate)}.`)
+        : `Your lowest point is ${money(safe.lowBalance, currency)} on ${shortDay(safe.lowDate)}${safe.because ? `, after ${safe.because.label} (${money(safe.because.amount, currency)})` : ""}${safe.floor > 0 ? `, against a ${money(safe.floor, currency)} floor` : ""}.`}</Text>
+      <Pressable style={styles.secondarySmall} onPress={onOpenBills}><Text style={styles.secondaryButtonText}>Check a purchase</Text></Pressable>
+    </Card> : null}
+    {monthEnd ? <Card>
+      <Text style={styles.label}>MONTH ENDS {monthEnd.when.toUpperCase()}</Text>
+      <Text style={styles.cardTitle}>{formatMonthLabel(state.budget.month)} so far: {money(monthEnd.summary.spent, currency)} of {money(monthEnd.summary.planned, currency)} planned</Text>
+      <Text style={styles.muted}>{monthEnd.summary.nothingToFix ? "Nothing needs fixing. " : ""}{money(monthEnd.summary.left, currency)} of the plan is still unspent. Next month opens on its own from this plan the first time you open the app in it.</Text>
+      {monthEnd.summary.over.count ? <Text style={styles.rowDetail}>{monthEnd.summary.over.count} line{monthEnd.summary.over.count === 1 ? "" : "s"} over plan by {money(monthEnd.summary.over.total, currency)}: {monthEnd.summary.over.top.map((item) => item.name).join(", ")}{monthEnd.summary.over.count > 3 ? " and more" : ""}.</Text> : null}
+      {monthEnd.summary.unpaid.count ? <Text style={styles.rowDetail}>{monthEnd.summary.unpaid.count} bill{monthEnd.summary.unpaid.count === 1 ? "" : "s"} not fully paid ({money(monthEnd.summary.unpaid.total, currency)}): {monthEnd.summary.unpaid.top.map((item) => item.name).join(", ")}{monthEnd.summary.unpaid.count > 3 ? " and more" : ""}.</Text> : null}
+      {monthEnd.summary.uncategorized ? <Text style={styles.rowDetail}>{monthEnd.summary.uncategorized} bank row{monthEnd.summary.uncategorized === 1 ? "" : "s"} still need a category, so this month's totals are not final.</Text> : null}
+      {monthEnd.summary.carry.count ? <Text style={styles.rowDetail}>{money(monthEnd.summary.carry.total, currency)} will roll over from {monthEnd.summary.carry.count} line{monthEnd.summary.carry.count === 1 ? "" : "s"} with rollover on: {monthEnd.summary.carry.top.map((item) => item.name).join(", ")}{monthEnd.summary.carry.count > 3 ? " and more" : ""}.</Text> : null}
+      <View style={styles.choiceRow}>
+        <Pressable style={styles.secondarySmall} onPress={() => onGoTab("budget")}><Text style={styles.secondaryButtonText}>Open the budget</Text></Pressable>
+        <Pressable style={styles.secondarySmall} onPress={() => void onSave({ ...state, goals: { ...(state.goals || {}), monthEndSeen: [...(state.goals?.monthEndSeen || []), monthEnd.monthKey].slice(-24) } })}><Text style={styles.secondaryButtonText}>Got it</Text></Pressable>
+      </View>
     </Card> : null}
     {reviewRows.length ? <Card>
       <View style={styles.iouPersonHead}>

@@ -183,7 +183,7 @@ export type HouseholdState = {
   decisions: Decision[];
   meals: { recipes: Recipe[]; plannedWeek: PlannedMeal[]; savedWeeks?: string[]; nutritionGoals?: { calories: number; protein: number }; selectedWeekByMonth?: Record<string, number>; feedback?: string; groceryEstimate?: number };
   // forecast, cashOutlook and hiddenRepeating are the choices behind Forecast and the cash outlook, shared with web.
-  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; reviewedCharges?: string[]; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
+  goals?: { sinkingFunds?: SinkingFund[]; debts?: Debt[]; netWorth?: NetWorth; forecast?: unknown; reviewedCharges?: string[]; monthEndSeen?: string[]; cashOutlook?: { floor?: number; everyday?: boolean; savings?: boolean }; hiddenRepeating?: string[] };
   ious: Iou[];
   friends?: Friend[];
   accounts: Account[];
@@ -226,7 +226,7 @@ export type PlanTask = {
 // An independent log entry of what actually happened on a given day, optionally
 // linking to zero, one, or several planned tasks it relates to.
 export type ActualLog = { id: string; startTime: string; endTime: string; note: string; linkedTaskIds: string[] };
-export type PrivateData = { journal: { entries: JournalEntry[] }; plans: { tasks: PlanTask[]; actualLogs?: Record<string, ActualLog[]>; expiryReminders?: boolean } };
+export type PrivateData = { journal: { entries: JournalEntry[] }; plans: { tasks: PlanTask[]; actualLogs?: Record<string, ActualLog[]>; expiryReminders?: boolean; overspendAlert?: boolean; billReminders?: boolean; oddChargeAlerts?: boolean; weeklyDigest?: boolean; alertChannels?: Record<string, { email?: boolean; phone?: boolean }> } };
 
 export type DocumentStatus = "pending" | "ready";
 export type WealthItemType = "asset" | "liability";
