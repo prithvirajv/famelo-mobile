@@ -14,10 +14,12 @@ import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { api, ApiError } from "./src/api";
 import { globalSearchResults, searchJumpResults, shouldShowOnboarding, dismissOnboarding, ONBOARDING_STEPS } from "./src/searchLogic";
+import { planFillRows, applyFillRows, budgetWatchRows } from "./src/budgetWatchLogic";
 import { wealthQuickAdds, addQuickAccount, payslipSuggestion, addContribution, updateContribution, removeContribution, aiReviewRows, categorizeReviewRow, confirmAiPicks } from "./src/quickStartLogic";
 import type { SearchResult } from "./src/searchLogic";
 import { colors } from "./src/theme";
 import { registerPushToken } from "./src/push";
+import { linesMissingPlan } from "./src/planningLogic";
 import { applyChecklistToggle, formatShortDate, formatMonthLabel, shiftMonthKey, switchBudgetMonth, fillMissingPlanOnce, copyBudgetFromMonth, availablePreviousBudgets, toggleRollover, ensureRecurringBudgetBills, enableRecurringBill, disableRecurringBill, updateRecurringBill, groceryEstimateAmount, recurringBudgetSetAside, mealWeeksForMonth, currentMealWeekNumber, weekDayDatesForWeek } from "./src/planningLogic";
 import {
   groupPlanTasksByBucket, defaultPlanAnchorDate, planDayText,
@@ -1002,6 +1004,17 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const salaryNotices = detectedSalaryNotices(state);
+  // Budget nudges: lines the month opened at $0, and lines over plan or running ahead of the month.
+  const spentIn = (lineId: string, monthKey: string) => spentByLineInMonth(state.transactions, lineId, monthKey);
+  const fillRows = planFillRows(state, today.slice(0, 7), linesMissingPlan(state.budget.categories, state.budgetHistory, state.budget.month), spentIn);
+  const watchDismissed = state.budget.dismissedReminders?.[state.budget.month] || [];
+  const watchRows = budgetWatchRows(state.budget.categories, spentIn, state.budget.month, today).filter((row) => !watchDismissed.includes(`watch:${row.id}`));
+  const watchOver = watchRows.filter((row) => row.kind === "over").length;
+  const fillPlans = (rows: typeof fillRows) => {
+    const before = state;
+    void onSave({ ...applyFillRows(state, rows), household: { ...state.household, activity: [`Planned ${rows.length} line${rows.length === 1 ? "" : "s"} the same as before in ${formatMonthLabel(state.budget.month)}`, ...(state.household.activity || [])] } });
+    offerUndo(`Planned ${rows.length} line${rows.length === 1 ? "" : "s"} for ${formatMonthLabel(state.budget.month)}.`, (current) => ({ ...current, budget: { ...current.budget, categories: current.budget.categories.map((category, ci) => ({ ...category, lines: category.lines.map((line, li) => rows.some((row) => row.id === line.id) ? (before.budget.categories[ci]?.lines[li] || line) : line) })) } }));
+  };
   const planSuggestions = budgetPlanSuggestions(state, localDateKey().slice(0, 7), spentByLineInMonth.bind(null, state.transactions) as (lineId: string, monthKey: string) => number);
 
   const completeItem = async (item: HomeActionItem) => {
@@ -1168,6 +1181,27 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
           <Pressable style={styles.secondarySmall} onPress={() => void onSave(undoDetectedSalary(state, paycheck.id, localDateKey()))}><Text style={styles.secondaryButtonText}>Undo</Text></Pressable>
         </View>;
       })}
+    </Card> : null}
+    {fillRows.length ? <Card>
+      <Text style={styles.label}>BUDGET</Text>
+      <Text style={styles.cardTitle}>{fillRows.length} line{fillRows.length === 1 ? "" : "s"} still at {money(0, currency)} this month</Text>
+      <Text style={styles.muted}>These had a plan in an earlier month but nothing is planned for {formatMonthLabel(state.budget.month)} yet.</Text>
+      {fillRows.slice(0, 8).map((row) => <View key={row.id} style={styles.row}>
+        <View style={styles.rowCopy}><Text style={styles.rowTitle}>{row.name}</Text><Text style={styles.rowDetail}>{row.category} · {row.paidEvery ? `${money(row.planned, currency)} paid every month lately` : `${money(row.planned, currency)} in ${formatMonthLabel(row.month)}`}</Text></View>
+        <Pressable style={styles.secondarySmall} onPress={() => fillPlans([row])}><Text style={styles.secondaryButtonText}>Plan {money(row.planned, currency)}</Text></Pressable>
+        <Pressable style={styles.secondarySmall} onPress={() => void onSave(dismissBudgetReminder(state, `fill:${row.id}`))}><Text style={styles.secondaryButtonText}>Leave at {money(0, currency)}</Text></Pressable>
+      </View>)}
+      {fillRows.length > 1 ? <Pressable style={styles.primaryButton} onPress={() => fillPlans(fillRows)}><Text style={styles.primaryButtonText}>Plan all {fillRows.length} the same as before</Text></Pressable> : null}
+    </Card> : null}
+    {watchRows.length ? <Card>
+      <Text style={styles.label}>BUDGET</Text>
+      <Text style={styles.cardTitle}>{watchOver ? `${watchOver} line${watchOver === 1 ? " is" : "s are"} over plan` : "Spending is running ahead of the month"}</Text>
+      {watchRows.slice(0, 5).map((row) => <View key={row.id} style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
+        <Text style={styles.rowTitle}>{row.name}</Text>
+        <Text style={styles.rowDetail}>{row.kind === "over" ? `${money(row.spent, currency)} spent of ${money(row.planned, currency)} · ${money(row.over, currency)} over` : `${money(row.spent, currency)} of ${money(row.planned, currency)} spent already (${Math.round(row.share * 100)}%)`}</Text>
+        <View style={styles.progressTrack}><View style={[styles.progressFill, { width: `${Math.min(100, Math.round(row.share * 100))}%`, backgroundColor: row.kind === "over" ? colors.coral : colors.gold }]} /></View>
+        <Pressable style={styles.secondarySmall} onPress={() => void onSave(dismissBudgetReminder(state, `watch:${row.id}`))}><Text style={styles.secondaryButtonText}>Got it</Text></Pressable>
+      </View>)}
     </Card> : null}
     {planSuggestions.length ? <Card>
       <Text style={styles.cardTitle}>Last month vs this month's plan</Text>
