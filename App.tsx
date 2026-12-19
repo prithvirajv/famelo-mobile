@@ -1868,7 +1868,9 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
     </View> : null}
     {filterCategoriesByOwner(state.budget.categories, memberFilter).map((category) => { if (activeOnly && category.lines.length && !activeLines(category.lines).length) return null; const categoryIndex = state.budget.categories.findIndex((item) => item.name === category.name); return <Card key={category.name}>
       <View style={styles.categoryHeader}>
-        <View style={[styles.dot, { backgroundColor: category.color }]} /><Text style={[styles.cardTitle, { flex: 1 }]}>{category.name}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded.includes(category.name) }} accessibilityLabel={`${folded.includes(category.name) ? "Show" : "Hide"} the subcategories of ${category.name}`} style={{ flex: 1, flexDirection: "row", alignItems: "center", gap: 8, minHeight: 40 }} onPress={() => toggleFold(category.name)}>
+          <View style={[styles.dot, { backgroundColor: category.color }]} /><Text style={[styles.cardTitle, { flex: 1 }]}>{category.name}</Text>
+        </Pressable>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded.includes(category.name) }} accessibilityLabel={`${folded.includes(category.name) ? "Show" : "Hide"} the subcategories of ${category.name}`} hitSlop={8} onPress={() => toggleFold(category.name)}><Ionicons name={folded.includes(category.name) ? "chevron-forward" : "chevron-down"} size={20} color={colors.muted} /></Pressable>
         <Pressable onPress={() => requestDelete(`Remove ${category.name}?`, category.lines.map((line) => line.id), categoryIndex)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
       </View>
@@ -2716,7 +2718,7 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
     return <View key={note.id} style={[styles.note, { backgroundColor: noteBackground(note.color) }]}>
       <View style={styles.noteHeader}>
         {inTrash ? null : <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded }} accessibilityLabel={folded ? `Show ${note.title || "this note"}` : `Fold ${note.title || "this note"} to its title`} hitSlop={8} onPress={() => setFoldedNotesSaved(folded ? foldedNotes.filter((id) => id !== note.id) : [...foldedNotes, note.id])}><Text style={styles.noteTitle}>{folded ? "▸" : "▾"}</Text></Pressable>}
-        <Pressable style={styles.rowCopy} onPress={() => (inTrash ? undefined : startEdit(note))}><Text style={styles.noteTitle}>{note.title || "Untitled note"}</Text></Pressable>
+        <Pressable style={styles.rowCopy} onPress={() => (inTrash ? undefined : folded ? setFoldedNotesSaved(foldedNotes.filter((id) => id !== note.id)) : startEdit(note))}><Text style={styles.noteTitle}>{note.title || "Untitled note"}</Text></Pressable>
         {inTrash ? null : <>
           <Pressable disabled={uploadingNoteId === note.id} onPress={() => void addPhoto(note)} accessibilityLabel="Add a photo to this note">{uploadingNoteId === note.id ? <ActivityIndicator size="small" color={colors.green} /> : <Ionicons name="camera-outline" size={18} color={colors.muted} />}</Pressable>
           <Pressable onPress={() => togglePin(note)}><Ionicons name={note.pinned ? "pin" : "pin-outline"} size={18} color={note.pinned ? colors.gold : colors.muted} /></Pressable>
@@ -2725,7 +2727,7 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
           <Pressable onPress={() => deleteNote(note)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
         </>}
       </View>
-      {folded ? <Text style={styles.rowDetail}>{foldSummary}</Text> : null}
+      {folded ? <Pressable accessibilityRole="button" accessibilityLabel={`Show ${note.title || "this note"}`} style={{ minHeight: 32, justifyContent: "center" }} onPress={() => setFoldedNotesSaved(foldedNotes.filter((id) => id !== note.id))}><Text style={styles.rowDetail}>{foldSummary}</Text></Pressable> : null}
       {folded ? null : <>
       {(note.labels || []).length || note.reminder || linkedBill || (note.buyingList && showBoxes) ? <View style={styles.choiceRow}>
         {note.buyingList && showBoxes ? <Text style={styles.tagChipText}>🛒 Buying list</Text> : null}
