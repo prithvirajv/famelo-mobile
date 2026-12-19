@@ -96,5 +96,17 @@ if (!fs.existsSync(webStatePath)) {
     assert.ok(await find("Budget", "Where this month's income is allocated"));
     assert.ok(await find("Calendar", "Chore rotation") && await find("Calendar", "Export and import"));
     assert.ok(await find("TaxSheetCard", "Tax sheet for"));
+    assert.ok(await find("Budget", "Collapse all categories"), "Budget can fold its categories");
+  });
+
+  test("Home shows the Tagged for you card when a charge was tagged automatically", async () => {
+    const props = CASES.Home();
+    const day = `${monthKey}-${String(today.getDate()).padStart(2, "0")}`;
+    props.state.transactions.unshift({ date: day, payee: "CVS Pharmacy", amount: 14, lineId: props.state.budget.categories[0].lines[0].id, tags: ["medical"], memo: "", autoTax: { tags: ["medical"], at: day } });
+    let renderer;
+    await TestRenderer.act(async () => { renderer = TestRenderer.create(React.createElement(screens.Home, props)); await flush(); });
+    const json = JSON.stringify(renderer.toJSON());
+    renderer.unmount();
+    assert.ok(json.includes("Tagged for you") && json.includes("CVS Pharmacy"));
   });
 }

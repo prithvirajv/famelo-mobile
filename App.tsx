@@ -76,7 +76,7 @@ import { monthEndWindow, monthEndSummary } from "./src/monthEndLogic";
 import { NOTIFICATION_ALERTS, notificationChannelsFor, notificationsSummary, setAlertChannel, toggleAlert } from "./src/notificationsLogic";
 import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, billSuggestions, billDrift, yearlyAhead, expiringDocuments, expiryWhen } from "./src/outlookLogic";
-import { taxTagSummary, taxSheetRows, csvText, taxTagSuggestions, taxSummaryHtml, taxPrintDocument } from "./src/taxSheetLogic";
+import { taxTagSummary, taxSheetRows, csvText, taxTagSuggestions, taxSummaryHtml, taxPrintDocument, taxTagComparison, taxMergeTags, restoreMergedTags, taxAutoReviewRows, taxAutoUndo } from "./src/taxSheetLogic";
 import * as LocalAuthentication from "expo-local-authentication";
 import { shouldLockOnReturn, shouldCoverScreen, lockUnavailableReason, parseAppLockSetting, APP_LOCK_STORAGE_KEY } from "./src/appLockLogic";
 import * as Print from "expo-print";
@@ -1033,6 +1033,20 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   const review = aiReviewRows(state.transactions, today);
   const reviewRows = [...review.uncategorized, ...review.picks];
   const reviewLines = allBudgetLines(state);
+  // "Tagged for you": charges FamilyLoop tagged for the Tax sheet by itself (web, receipts, overnight sync) that nobody has answered yet.
+  const taxReview = taxAutoReviewRows(state.transactions, today);
+  const taxConfirm = (indexes: number[]) => {
+    const chosen = new Set(indexes);
+    void onSave({ ...state, transactions: state.transactions.map((transaction, index) => chosen.has(index) && transaction.autoTax ? { ...transaction, autoTax: { ...transaction.autoTax, confirmed: true } } : transaction) });
+  };
+  const taxUndo = (indexes: number[]) => {
+    const chosen = new Set(indexes);
+    const dismissKeys: string[] = [];
+    const before = indexes.map((index) => [index, state.transactions[index] as (typeof state.transactions)[number]] as const);
+    const next = state.transactions.map((transaction, index) => { if (!chosen.has(index) || !transaction.autoTax) return transaction; const undone = taxAutoUndo(transaction); dismissKeys.push(...undone.dismissKeys); return undone.transaction; });
+    void onSave({ ...state, transactions: next, goals: { ...(state.goals || {}), dismissedTaxTags: [...(state.goals?.dismissedTaxTags || []), ...dismissKeys].slice(-300) } });
+    offerUndo("The tax tag was removed. Those payees will not be tagged automatically again.", (current) => ({ ...current, transactions: current.transactions.map((transaction, index) => { const old = before.find(([at]) => at === index); return old ? old[1] : transaction; }), goals: { ...(current.goals || {}), dismissedTaxTags: (current.goals?.dismissedTaxTags || []).filter((key) => !dismissKeys.includes(key)) } }));
+  };
   // Charges worth a second look: far above the payee's usual, or a new monthly subscription.
   const odd = oddCharges(state.transactions, today, state.goals?.reviewedCharges || []).slice(0, 4);
   const markOddFine = (id: string) => {
@@ -1245,6 +1259,21 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
         {reviewPicker === index ? <OptionList title="Which category?" onClose={() => setReviewPicker(null)} options={reviewLines.map((line) => ({ label: `${line.category} - ${line.name}`, onPress: () => reviewCategorize(index, line.id) }))} /> : null}
       </View>)}
       {reviewRows.length > 5 ? <Pressable style={styles.secondarySmall} onPress={() => onGoTab("budget")}><Text style={styles.secondaryButtonText}>{reviewRows.length - 5} more in Budget</Text></Pressable> : null}
+    </Card> : null}
+    {taxReview.length ? <Card>
+      <View style={styles.iouPersonHead}>
+        <View style={{ flex: 1 }}><Text style={styles.label}>TAX SHEET</Text><Text style={styles.cardTitle}>Tagged for you</Text></View>
+        {taxReview.length > 1 ? <Pressable style={styles.secondarySmall} onPress={() => taxConfirm(taxReview.map((item) => item.index))}><Text style={styles.secondaryButtonText}>All look right</Text></Pressable> : null}
+      </View>
+      <Text style={styles.muted}>FamilyLoop tagged these for the Tax sheet. Undo takes the tag off and it will not tag that payee again.</Text>
+      {taxReview.slice(0, 5).map(({ index, transaction }) => <View key={index} style={[styles.row, { flexDirection: "column", alignItems: "stretch" }]}>
+        <View style={styles.rowCopy}><Text style={styles.rowTitle}>{transaction.payee}</Text><Text style={styles.rowDetail}>{shortDay(transaction.date)} · {money(Math.abs(Number(transaction.amount) || 0), currency)} · tagged {(transaction.autoTax?.tags || []).join(", ")}</Text></View>
+        <View style={styles.choiceRow}>
+          <Pressable accessibilityLabel={`${transaction.payee} tax tag looks right`} style={styles.secondarySmall} onPress={() => taxConfirm([index])}><Text style={styles.secondaryButtonText}>Looks right</Text></Pressable>
+          <Pressable accessibilityLabel={`Remove the tax tag from ${transaction.payee}`} style={styles.secondarySmall} onPress={() => taxUndo([index])}><Text style={styles.secondaryButtonText}>Undo</Text></Pressable>
+        </View>
+      </View>)}
+      {taxReview.length > 5 ? <Text style={styles.rowDetail}>{taxReview.length - 5} more, see Reports for the year.</Text> : null}
     </Card> : null}
     {odd.length ? <Card>
       <Text style={styles.label}>WATCH</Text>
@@ -1472,6 +1501,11 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
   const [lineName, setLineName] = useState(""); const [linePlanned, setLinePlanned] = useState(""); const [lineDueDay, setLineDueDay] = useState("");
   const [newCategoryName, setNewCategoryName] = useState("");
   const [pendingDelete, setPendingDelete] = useState<{ title: string; lineIds: string[]; categoryIndex?: number } | null>(null);
+  // Categories folded to just their header (web: the ▾ button on each category); remembered on this phone.
+  const [folded, setFolded] = useState<string[]>([]);
+  useEffect(() => { void AsyncStorage.getItem(BUDGET_FOLD_KEY).then((raw) => { try { const list = JSON.parse(raw || "[]"); if (Array.isArray(list)) setFolded(list); } catch { /* keep none folded */ } }); }, []);
+  const setFoldedSaved = (next: string[]) => { setFolded(next); void AsyncStorage.setItem(BUDGET_FOLD_KEY, JSON.stringify(next)); };
+  const toggleFold = (name: string) => setFoldedSaved(folded.includes(name) ? folded.filter((item) => item !== name) : [...folded, name]);
 
   const [editingTxIndex, setEditingTxIndex] = useState<number | null>(null);
   const [txPayee, setTxPayee] = useState(""); const [txAmount, setTxAmount] = useState(""); const [txDate, setTxDate] = useState(todayKey());
@@ -1736,12 +1770,17 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
       <Pressable style={[styles.choice, memberFilter === "all" && styles.choiceActive]} onPress={() => setMemberFilter("all")}><Text style={[styles.choiceText, memberFilter === "all" && styles.choiceTextActive]}>Everyone</Text></Pressable>
       {members.map((member) => <Pressable key={member.email} style={[styles.choice, memberFilter === member.email && styles.choiceActive]} onPress={() => setMemberFilter(member.email)}><Text style={[styles.choiceText, memberFilter === member.email && styles.choiceTextActive]}>{member.name}</Text></Pressable>)}
     </ScrollView> : null}
+    {state.budget.categories.length > 1 ? <View style={styles.choiceRow}>
+      <Pressable accessibilityLabel="Collapse all categories" style={styles.secondarySmall} onPress={() => setFoldedSaved(state.budget.categories.map((category) => category.name))}><Text style={styles.secondaryButtonText}>Collapse all categories</Text></Pressable>
+      <Pressable accessibilityLabel="Expand all categories" style={styles.secondarySmall} onPress={() => setFoldedSaved([])}><Text style={styles.secondaryButtonText}>Expand all</Text></Pressable>
+    </View> : null}
     {filterCategoriesByOwner(state.budget.categories, memberFilter).map((category) => { const categoryIndex = state.budget.categories.findIndex((item) => item.name === category.name); return <Card key={category.name}>
       <View style={styles.categoryHeader}>
         <View style={[styles.dot, { backgroundColor: category.color }]} /><Text style={[styles.cardTitle, { flex: 1 }]}>{category.name}</Text>
+        <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded.includes(category.name) }} accessibilityLabel={`${folded.includes(category.name) ? "Show" : "Hide"} the subcategories of ${category.name}`} hitSlop={8} onPress={() => toggleFold(category.name)}><Ionicons name={folded.includes(category.name) ? "chevron-forward" : "chevron-down"} size={20} color={colors.muted} /></Pressable>
         <Pressable onPress={() => requestDelete(`Remove ${category.name}?`, category.lines.map((line) => line.id), categoryIndex)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
       </View>
-      {category.lines.map((line) => {
+      {folded.includes(category.name) ? <Text style={styles.rowDetail}>{category.lines.length} subcategor{category.lines.length === 1 ? "y" : "ies"} · {money(category.lines.reduce((sum, line) => sum + Number(line.planned || 0), 0), currency)} planned · tap the arrow to show</Text> : <>{category.lines.map((line) => {
         const spent = spentByLineInMonth(state.transactions, line.id, state.budget.month);
         const recurring = line.recurringBill?.enabled ? recurringBudgetSetAside(line.recurringBill, state.budget.month) : null;
         const baseDetail = recurring
@@ -1784,7 +1823,7 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
         }
         return <Pressable key={line.id} onPress={() => beginLineEdit(line)}><Row title={line.name} detail={detail} value={`${money(spent, currency)} / ${money(recurring?.monthlyAmount ?? line.planned, currency)}`} /></Pressable>;
       })}
-      <Pressable style={styles.secondarySmall} onPress={() => void onSave(addLine(state, categoryIndex))}><Text style={styles.secondaryButtonText}>+ Add subcategory</Text></Pressable>
+      <Pressable style={styles.secondarySmall} onPress={() => void onSave(addLine(state, categoryIndex))}><Text style={styles.secondaryButtonText}>+ Add subcategory</Text></Pressable></>}
     </Card>; })}
 
     <Card>
@@ -4323,6 +4362,7 @@ function FriendListRow({ friend, onEmailChange }: { friend: Friend; onEmailChang
 
 // A card whose body can be hidden, so long screens stay short. The choice is kept on this phone (web: the Hide/Show button on long pages).
 const CARD_COLLAPSE_KEY = "famelo-card-collapse";
+const BUDGET_FOLD_KEY = "famelo-budget-folded";
 function CollapsibleCard({ id, label, title, summary, startCollapsed, children }: React.PropsWithChildren<{ id: string; label: string; title: string; summary?: string; startCollapsed: boolean }>) {
   const [collapsed, setCollapsed] = useState(startCollapsed);
   useEffect(() => {
@@ -4351,6 +4391,16 @@ function TaxSheetCard({ state, year, onSave }: { state: HouseholdState; year: nu
   const currency = state.household.currency;
   const tags = taxTagSummary(state.transactions, year);
   const [exportOpen, setExportOpen] = useState(false); // one Export button opens the list of things the card can export
+  const [mergeOpen, setMergeOpen] = useState(false); const [mergeFrom, setMergeFrom] = useState(""); const [mergeTo, setMergeTo] = useState("");
+  const comparison = taxTagComparison(state.transactions, year);
+  const mergeTags = () => {
+    if (!mergeFrom || !mergeTo || mergeFrom === mergeTo) { Alert.alert("Merge tags", "Pick two different tags: the one to move, and the one to move it into."); return; }
+    const merged = taxMergeTags(state.transactions, mergeFrom, mergeTo);
+    if (!merged.changed.length) return;
+    void onSave({ ...state, transactions: merged.transactions });
+    setMergeOpen(false); setMergeFrom(""); setMergeTo("");
+    offerUndo(`Moved ${merged.changed.length} charge${merged.changed.length === 1 ? "" : "s"} from "${mergeFrom}" to "${mergeTo}".`, (current) => ({ ...current, transactions: restoreMergedTags(current.transactions, merged.changed) }));
+  };
   const suggestions = taxTagSuggestions(state.transactions, year, state.goals?.dismissedTaxTags || []).slice(0, 6);
   const names = () => new Map(state.budget.categories.flatMap((category) => category.lines).map((line) => [line.id, line.name] as const));
   const printSummary = async () => {
@@ -4398,7 +4448,16 @@ function TaxSheetCard({ state, year, onSave }: { state: HouseholdState; year: nu
   return <CollapsibleCard id="reports.tax" label="TAX TIME" title={`Tax sheet for ${year}`} startCollapsed summary={tags.length ? `${tags.length} tag${tags.length === 1 ? "" : "s"}, ${exactMoney(tags.reduce((sum, tag) => sum + tag.total, 0), currency)}` : "nothing tagged yet"}>
     {tags.length ? <>
       <Text style={styles.muted}>Your tagged transactions from {year}, by tag. A transaction with two tags shows under both, so do not add the tags together.</Text>
-      {tags.map((entry) => <Row key={entry.tag} title={entry.tag} detail={`${entry.count} transaction${entry.count === 1 ? "" : "s"}`} value={exactMoney(entry.total, currency)} />)}
+      {comparison.map((entry) => <Row key={entry.tag} title={entry.tag} detail={`${entry.count} transaction${entry.count === 1 ? "" : "s"}${entry.prevCount ? ` · ${year - 1}: ${exactMoney(entry.prevTotal, currency)}${entry.change === null ? "" : ` (${entry.change > 0 ? "+" : ""}${entry.change}%)`}` : ` · nothing tagged in ${year - 1}`}`} value={exactMoney(entry.total, currency)} />)}
+      {tags.length > 1 ? <Pressable accessibilityRole="button" accessibilityState={{ expanded: mergeOpen }} accessibilityLabel="Merge tags" style={styles.secondarySmall} onPress={() => setMergeOpen(!mergeOpen)}><Text style={styles.secondaryButtonText}>Merge tags {mergeOpen ? "▴" : "▾"}</Text></Pressable> : null}
+      {mergeOpen ? <View>
+        <Text style={styles.muted}>Two tags that mean the same ("health" and "medical")? Move every charge from one into the other. Undo is offered.</Text>
+        <Text style={styles.label}>MOVE</Text>
+        <View style={styles.choiceRow}>{tags.map((entry) => <Pressable key={entry.tag} accessibilityLabel={`Move the ${entry.tag} tag`} style={[styles.choice, mergeFrom === entry.tag && styles.choiceActive]} onPress={() => setMergeFrom(entry.tag)}><Text style={[styles.choiceText, mergeFrom === entry.tag && styles.choiceTextActive]}>{entry.tag}</Text></Pressable>)}</View>
+        <Text style={styles.label}>INTO</Text>
+        <View style={styles.choiceRow}>{tags.filter((entry) => entry.tag !== mergeFrom).map((entry) => <Pressable key={entry.tag} accessibilityLabel={`Into the ${entry.tag} tag`} style={[styles.choice, mergeTo === entry.tag && styles.choiceActive]} onPress={() => setMergeTo(entry.tag)}><Text style={[styles.choiceText, mergeTo === entry.tag && styles.choiceTextActive]}>{entry.tag}</Text></Pressable>)}</View>
+        <Pressable accessibilityLabel="Merge the tags" style={styles.primaryButton} onPress={mergeTags}><Text style={styles.primaryButtonText}>Merge</Text></Pressable>
+      </View> : null}
       <Pressable accessibilityRole="button" accessibilityState={{ expanded: exportOpen }} accessibilityLabel="Export the tax sheet" style={styles.primaryButton} onPress={() => setExportOpen(!exportOpen)}><Text style={styles.primaryButtonText}>Export {exportOpen ? "▴" : "▾"}</Text></Pressable>
       {exportOpen ? <View>
         <Pressable accessibilityLabel="Share all tags as a CSV" style={styles.secondarySmall} onPress={() => { setExportOpen(false); void share("*"); }}><Text style={styles.secondaryButtonText}>All tags (CSV)</Text></Pressable>

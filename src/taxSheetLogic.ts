@@ -3,7 +3,7 @@
 
 export const TAX_HEADER = ["Tag", "Date", "Payee", "Budget line", "Amount", "Note"];
 
-export type TaxRow = { date?: string; payee?: string; amount?: number; tags?: string[]; lineId?: string; memo?: string; note?: string };
+export type TaxRow = { date?: string; payee?: string; amount?: number; tags?: string[]; lineId?: string; memo?: string; note?: string; autoTax?: { tags: string[]; at: string; confirmed?: boolean } };
 export type TaxTag = { tag: string; count: number; total: number };
 
 export const taxTagOf = (tag: unknown): string => String(tag || "").trim().replace(/^#/, "").toLowerCase();
@@ -24,6 +24,61 @@ export function taxTagSummary(transactions: TaxRow[] | null | undefined, year: n
     });
   });
   return [...found.values()].map((entry) => ({ ...entry, total: round2(entry.total) })).sort((a, b) => b.total - a.total || a.tag.localeCompare(b.tag));
+}
+
+// This year's tags with last year's figure beside each (web: taxTagComparison). change is the percent difference, null when last year had nothing.
+export type TaxTagComparison = TaxTag & { prevTotal: number; prevCount: number; change: number | null };
+export function taxTagComparison(transactions: TaxRow[] | null | undefined, year: number | string): TaxTagComparison[] {
+  const previous = new Map(taxTagSummary(transactions, Number(year) - 1).map((entry) => [entry.tag, entry] as const));
+  return taxTagSummary(transactions, year).map((entry) => {
+    const last = previous.get(entry.tag);
+    return { ...entry, prevTotal: last ? last.total : 0, prevCount: last ? last.count : 0, change: last && last.total > 0 ? Math.round(((entry.total - last.total) / last.total) * 100) : null };
+  });
+}
+
+// Merges one tag into another on every charge that has it ("health" into "medical"); a charge that already has both keeps one. Returns the new list and what
+// each changed charge looked like before, so the caller can offer Undo with restoreMergedTags.
+export type TaxMergeBefore = { index: number; tags: string[]; autoTags: string[] | null };
+export function taxMergeTags<T extends TaxRow>(transactions: T[], from: string, to: string): { transactions: T[]; changed: TaxMergeBefore[] } {
+  const a = taxTagOf(from);
+  const b = taxTagOf(to);
+  if (!a || !b || a === b) return { transactions, changed: [] };
+  const changed: TaxMergeBefore[] = [];
+  const next = (transactions || []).map((row, index) => {
+    if (!row || !Array.isArray(row.tags) || !row.tags.map(taxTagOf).includes(a)) return row;
+    changed.push({ index, tags: [...row.tags], autoTags: row.autoTax ? [...(row.autoTax.tags || [])] : null });
+    const seen = new Set<string>();
+    const tags = row.tags.map((tag) => (taxTagOf(tag) === a ? b : tag)).filter((tag) => { const key = taxTagOf(tag); if (seen.has(key)) return false; seen.add(key); return true; });
+    const autoTax = row.autoTax ? { ...row.autoTax, tags: [...new Set((row.autoTax.tags || []).map((tag) => (taxTagOf(tag) === a ? b : tag)))] } : undefined;
+    return { ...row, tags, ...(autoTax ? { autoTax } : {}) };
+  });
+  return { transactions: changed.length ? next : transactions, changed };
+}
+export function restoreMergedTags<T extends TaxRow>(transactions: T[], changed: TaxMergeBefore[]): T[] {
+  const byIndex = new Map(changed.map((entry) => [entry.index, entry] as const));
+  return transactions.map((row, index) => {
+    const before = byIndex.get(index);
+    if (!before || !row) return row;
+    return { ...row, tags: before.tags, ...(row.autoTax && before.autoTags ? { autoTax: { ...row.autoTax, tags: before.autoTags } } : {}) };
+  });
+}
+
+// Charges FamilyLoop tagged for the Tax sheet by itself (autoTax) and nobody has answered yet, newest first, for the Home "Tagged for you" card (30 days).
+export function taxAutoReviewRows<T extends TaxRow>(transactions: T[] | null | undefined, todayKey: string, daysBack = 30): Array<{ index: number; transaction: T }> {
+  const date = new Date(`${todayKey}T12:00:00`);
+  date.setDate(date.getDate() - daysBack);
+  const from = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  return (transactions || []).map((transaction, index) => ({ index, transaction }))
+    .filter(({ transaction }) => transaction && transaction.autoTax && !transaction.autoTax.confirmed && (transaction.autoTax.tags || []).length > 0 && String(transaction.autoTax.at || transaction.date || "") >= from)
+    .sort((a, b) => String(b.transaction.date).localeCompare(String(a.transaction.date)));
+}
+
+// "Undo" on one of them: the automatic tags come off, and payeekey|tag keys are returned to remember as a No so the payee is not auto-tagged again.
+export function taxAutoUndo<T extends TaxRow>(transaction: T): { transaction: T; dismissKeys: string[] } {
+  const added = ((transaction.autoTax && transaction.autoTax.tags) || []).map(taxTagOf);
+  const key = payeeKey(String(transaction.payee || "")) || String(transaction.payee || "").trim().toLowerCase();
+  const { autoTax: _gone, ...rest } = transaction;
+  return { transaction: { ...rest, tags: (transaction.tags || []).filter((tag) => !added.includes(taxTagOf(tag))) } as T, dismissKeys: added.map((tag) => `${key}|${tag}`) };
 }
 
 export function taxSheetRows(transactions: TaxRow[] | null | undefined, year: number | string, { tags = [], lineName = () => "" }: { tags?: string[]; lineName?: (lineId?: string) => string } = {}): string[][] {

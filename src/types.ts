@@ -15,6 +15,8 @@ export type Transaction = {
   externalId?: string;
   // Money moved inside an investment account (web marks it): never counted as spending.
   notSpending?: boolean; recurringId?: string;
+  // Set when FamilyLoop tagged the charge for the Tax sheet by itself (web, receipts, overnight bank sync); the Home review card lists it until confirmed.
+  autoTax?: { tags: string[]; at: string; confirmed?: boolean };
 };
 export type ReminderRecurrence = "once" | "weekly" | "monthly" | "yearly";
 // recurrence/completedBy only apply to type: "reminder" events (matches web's app.js) - a
