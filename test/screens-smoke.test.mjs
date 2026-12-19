@@ -97,6 +97,7 @@ if (!fs.existsSync(webStatePath)) {
     assert.ok(await find("Calendar", "Chore rotation") && await find("Calendar", "Export and import"));
     assert.ok(await find("TaxSheetCard", "Tax sheet for"));
     assert.ok(await find("Budget", "Collapse all categories"), "Budget can fold its categories");
+    assert.ok(await find("ProfileScreen", "Page layout"), "Profile offers Simple / Full page layout");
   });
 
   test("Home shows the Tagged for you card when a charge was tagged automatically", async () => {

@@ -241,6 +241,7 @@ function AppContent() {
       setState(nextState);
       setAccess(nextAccess);
       setPrivateData(nextPrivateData);
+      await pullUiPrefs(nextPrivateData.plans.uiPrefs);
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) setUser(null);
       else setError(cause instanceof Error ? cause.message : "Unable to load FamilyLoop");
@@ -311,6 +312,24 @@ function AppContent() {
     finally { setSaving(false); }
   }, []);
 
+  const plansRef = useRef<PrivateData["plans"] | null>(null);
+  plansRef.current = privateData ? privateData.plans : null;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    uiPrefsPush = () => {
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const plans = plansRef.current;
+        if (!plans) return;
+        const prefs: Record<string, string> = {};
+        for (const [name, key] of Object.entries(UI_PREF_STORAGE)) { const raw = await AsyncStorage.getItem(key).catch(() => null); if (raw !== null) prefs[name] = raw; }
+        if (JSON.stringify(plans.uiPrefs || {}) === JSON.stringify(prefs)) return;
+        void savePlansRef.current?.({ ...plans, uiPrefs: prefs });
+      }, 1500);
+    };
+    return () => { uiPrefsPush = null; if (timer) clearTimeout(timer); };
+  }, []);
+  const savePlansRef = useRef<((plans: PrivateData["plans"]) => Promise<void>) | null>(null);
   const savePlans = useCallback(async (plans: PrivateData["plans"]) => {
     setPrivateData((prev) => prev ? { ...prev, plans } : prev);
     setSaving(true);
@@ -319,6 +338,7 @@ function AppContent() {
     finally { setSaving(false); }
   }, []);
 
+  savePlansRef.current = savePlans;
   if (loading) return <Centered><ActivityIndicator size="large" color={colors.green} /></Centered>;
   if (!user || !state) return <AuthScreen onAuthenticated={loadWorkspace} />;
 
@@ -377,7 +397,8 @@ function AppContent() {
     }} onPick={(target) => {
       setSearchOpen(false);
       if (target === "decisions") { setSubScreen("decisions"); return; }
-      setSubScreen(null); setTab(target);
+      if (target.startsWith("screen:")) { setSubScreen(target.slice(7) as never); return; }
+      setSubScreen(null); setTab(target as Tab);
     }} />
     <OnboardingModal visible={!onboardingHidden && !searchOpen && shouldShowOnboarding(state)} step={onboardingStep}
       onDismiss={() => { setOnboardingStep(0); void save(dismissOnboarding(state)); }}
@@ -517,6 +538,8 @@ function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onTh
     finally { setBusy(false); }
   };
 
+  const [layoutMode, setLayoutMode] = useState<"full" | "simple">("full");
+  useEffect(() => { void AsyncStorage.getItem(PAGE_MODE_KEY).then((mode) => setLayoutMode(mode === "simple" ? "simple" : "full")).catch(() => undefined); }, []);
   return <Page>
     <SubScreenHeader title="Profile" eyebrow="ACCOUNT" onBack={onBack} />
     <Card>
@@ -525,6 +548,15 @@ function ProfileScreen({ user, onUserChange, plans, onSavePlans, themeMode, onTh
       <View style={styles.choiceRow}>
         {(["light", "dark", "system"] as ThemeMode[]).map((mode) => <Pressable key={mode} accessibilityRole="button" accessibilityState={{ selected: themeMode === mode }} style={[styles.choice, themeMode === mode && styles.choiceActive]} onPress={() => onThemeChange(mode)}>
           <Text style={[styles.choiceText, themeMode === mode && styles.choiceTextActive]}>{mode === "light" ? "Light" : mode === "dark" ? "Dark" : "System"}</Text>
+        </Pressable>)}
+      </View>
+    </Card>
+    <Card>
+      <Text style={styles.cardTitle}>Page layout</Text>
+      <Text style={styles.muted}>Simple opens only the main card of each screen and folds the rest. Full is the usual layout. Saved with your account, so the website opens the same way.</Text>
+      <View style={styles.choiceRow}>
+        {([["full", "Full"], ["simple", "Simple"]] as const).map(([mode, label]) => <Pressable key={mode} accessibilityRole="button" accessibilityLabel={`${label} page layout`} accessibilityState={{ selected: layoutMode === mode }} style={[styles.choice, layoutMode === mode && styles.choiceActive]} onPress={() => { setLayoutMode(mode); void AsyncStorage.setItem(PAGE_MODE_KEY, mode).then(() => AsyncStorage.removeItem(CARD_COLLAPSE_KEY)).then(() => requestUiPrefsPush()).catch(() => undefined); }}>
+          <Text style={[styles.choiceText, layoutMode === mode && styles.choiceTextActive]}>{label}</Text>
         </Pressable>)}
       </View>
     </Card>
@@ -1504,7 +1536,7 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
   // Categories folded to just their header (web: the ▾ button on each category); remembered on this phone.
   const [folded, setFolded] = useState<string[]>([]);
   useEffect(() => { void AsyncStorage.getItem(BUDGET_FOLD_KEY).then((raw) => { try { const list = JSON.parse(raw || "[]"); if (Array.isArray(list)) setFolded(list); } catch { /* keep none folded */ } }); }, []);
-  const setFoldedSaved = (next: string[]) => { setFolded(next); void AsyncStorage.setItem(BUDGET_FOLD_KEY, JSON.stringify(next)); };
+  const setFoldedSaved = (next: string[]) => { setFolded(next); void AsyncStorage.setItem(BUDGET_FOLD_KEY, JSON.stringify(next)).then(() => requestUiPrefsPush()).catch(() => undefined); };
   const toggleFold = (name: string) => setFoldedSaved(folded.includes(name) ? folded.filter((item) => item !== name) : [...folded, name]);
 
   const [editingTxIndex, setEditingTxIndex] = useState<number | null>(null);
@@ -4363,15 +4395,29 @@ function FriendListRow({ friend, onEmailChange }: { friend: Friend; onEmailChang
 // A card whose body can be hidden, so long screens stay short. The choice is kept on this phone (web: the Hide/Show button on long pages).
 const CARD_COLLAPSE_KEY = "famelo-card-collapse";
 const BUDGET_FOLD_KEY = "famelo-budget-folded";
+// Simple view (web: the Simple view button): only the main card of a screen starts open. Kept with the other layout choices.
+const PAGE_MODE_KEY = "famelo-page-mode";
+const SIMPLE_MAIN_CARDS = new Set(["budget.flow"]);
+// Folded cards, folded budget categories and Simple/Full are saved with the account (private data, plans.uiPrefs, the same keys the website uses), so the website and
+// the phone open the same way. requestUiPrefsPush is set by the App (it knows the plans); pullUiPrefs copies the saved ones onto this phone at sign-in.
+const UI_PREF_STORAGE: Record<string, string> = { cardCollapse: CARD_COLLAPSE_KEY, budgetFolded: BUDGET_FOLD_KEY, pageMode: PAGE_MODE_KEY };
+let uiPrefsPush: (() => void) | null = null;
+function requestUiPrefsPush() { if (uiPrefsPush) uiPrefsPush(); }
+async function pullUiPrefs(saved: Record<string, string> | undefined): Promise<void> {
+  if (!saved) { requestUiPrefsPush(); return; }
+  for (const [name, key] of Object.entries(UI_PREF_STORAGE)) if (typeof saved[name] === "string") await AsyncStorage.setItem(key, saved[name]).catch(() => undefined);
+}
 function CollapsibleCard({ id, label, title, summary, startCollapsed, children }: React.PropsWithChildren<{ id: string; label: string; title: string; summary?: string; startCollapsed: boolean }>) {
   const [collapsed, setCollapsed] = useState(startCollapsed);
   useEffect(() => {
-    void AsyncStorage.getItem(CARD_COLLAPSE_KEY).then((raw) => { try { const saved = JSON.parse(raw || "{}"); if (typeof saved[id] === "boolean") setCollapsed(saved[id]); } catch { /* keep the starting state */ } }).catch(() => undefined);
+    void Promise.all([AsyncStorage.getItem(CARD_COLLAPSE_KEY), AsyncStorage.getItem(PAGE_MODE_KEY)]).then(([raw, mode]) => {
+      try { const saved = JSON.parse(raw || "{}"); if (typeof saved[id] === "boolean") setCollapsed(saved[id]); else if (mode === "simple") setCollapsed(!SIMPLE_MAIN_CARDS.has(id)); } catch { /* keep the starting state */ }
+    }).catch(() => undefined);
   }, [id]);
   const toggle = () => {
     const next = !collapsed;
     setCollapsed(next);
-    void AsyncStorage.getItem(CARD_COLLAPSE_KEY).then((raw) => { let saved: Record<string, boolean> = {}; try { saved = JSON.parse(raw || "{}") || {}; } catch { saved = {}; } saved[id] = next; return AsyncStorage.setItem(CARD_COLLAPSE_KEY, JSON.stringify(saved)); }).catch(() => undefined);
+    void AsyncStorage.getItem(CARD_COLLAPSE_KEY).then((raw) => { let saved: Record<string, boolean> = {}; try { saved = JSON.parse(raw || "{}") || {}; } catch { saved = {}; } saved[id] = next; return AsyncStorage.setItem(CARD_COLLAPSE_KEY, JSON.stringify(saved)); }).then(() => requestUiPrefsPush()).catch(() => undefined);
   };
   return <Card>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: !collapsed }} accessibilityLabel={`${collapsed ? "Show" : "Hide"} ${title}`} style={styles.row} onPress={toggle}>

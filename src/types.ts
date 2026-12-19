@@ -228,7 +228,7 @@ export type PlanTask = {
 // An independent log entry of what actually happened on a given day, optionally
 // linking to zero, one, or several planned tasks it relates to.
 export type ActualLog = { id: string; startTime: string; endTime: string; note: string; linkedTaskIds: string[] };
-export type PrivateData = { journal: { entries: JournalEntry[] }; plans: { tasks: PlanTask[]; actualLogs?: Record<string, ActualLog[]>; expiryReminders?: boolean; overspendAlert?: boolean; billReminders?: boolean; oddChargeAlerts?: boolean; weeklyDigest?: boolean; alertChannels?: Record<string, { email?: boolean; phone?: boolean }> } };
+export type PrivateData = { journal: { entries: JournalEntry[] }; plans: { tasks: PlanTask[]; actualLogs?: Record<string, ActualLog[]>; expiryReminders?: boolean; overspendAlert?: boolean; billReminders?: boolean; oddChargeAlerts?: boolean; weeklyDigest?: boolean; alertChannels?: Record<string, { email?: boolean; phone?: boolean }>; uiPrefs?: Record<string, string> } };
 
 export type DocumentStatus = "pending" | "ready";
 export type WealthItemType = "asset" | "liability";

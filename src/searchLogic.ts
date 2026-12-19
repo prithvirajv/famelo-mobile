@@ -2,8 +2,8 @@
 // globalSearchResults / shouldShowOnboarding (app.js). Types only are imported - see the logic-file import rule.
 import type { HouseholdState } from "./types";
 
-export type SearchTarget = "budget" | "notes" | "documents" | "decisions";
-export type SearchResult = { type: "Transaction" | "Note" | "Document" | "Decision"; title: string; detail: string; target: SearchTarget };
+export type SearchTarget = "budget" | "notes" | "documents" | "decisions" | "calendar" | "screen:recipes" | "screen:sharedExpenses" | "screen:wealth";
+export type SearchResult = { type: "Transaction" | "Note" | "Document" | "Decision" | "Budget line" | "Recipe" | "Shared expense" | "Calendar" | "Asset" | "Debt" | "Tag"; title: string; detail: string; target: SearchTarget };
 
 export const SEARCH_MIN_LENGTH = 2;
 export const SEARCH_MAX_RESULTS = 40;
@@ -12,27 +12,45 @@ export const SEARCH_MAX_RESULTS = 40;
 export function globalSearchResults(state: HouseholdState, documents: Array<{ name: string }>, query: string): SearchResult[] {
   const needle = String(query || "").trim().toLowerCase();
   if (needle.length < SEARCH_MIN_LENGTH) return [];
+  // Every typed word has to match, in any order, like the website ("pharmacy march", "rent 1850").
+  const words = needle.split(/\s+/).filter(Boolean);
+  const matches = (...parts: unknown[]) => { const text = parts.map((part) => String(part == null ? "" : part)).join(" ").toLowerCase(); return words.every((word) => text.includes(word)); };
   const results: SearchResult[] = [];
 
-  for (const transaction of state.transactions || []) {
-    if (String(transaction.payee || "").toLowerCase().includes(needle)) {
+  for (const transaction of [...(state.transactions || [])].sort((a, b) => String(b.date).localeCompare(String(a.date)))) {
+    if (matches(transaction.payee, transaction.memo, transaction.categoryName, transaction.subcategoryName, (transaction.tags || []).join(" "), transaction.date, Math.abs(Number(transaction.amount) || 0))) {
       results.push({ type: "Transaction", title: transaction.payee, detail: `${Number(transaction.amount || 0).toFixed(2)} · ${transaction.date}`, target: "budget" });
     }
   }
   for (const note of state.notes?.entries || []) {
     if (note.trashed) continue;
-    if (`${note.title || ""} ${note.body || ""}`.toLowerCase().includes(needle)) {
+    if (matches(note.title, note.body, (note.checklist || []).map((item) => item.text).join(" "))) {
       results.push({ type: "Note", title: note.title || "Untitled note", detail: (note.body || "").slice(0, 60), target: "notes" });
     }
   }
   for (const document of documents || []) {
-    if (String(document.name || "").toLowerCase().includes(needle)) results.push({ type: "Document", title: document.name, detail: "Document", target: "documents" });
+    if (matches(document.name)) results.push({ type: "Document", title: document.name, detail: "Document", target: "documents" });
   }
   for (const decision of state.decisions || []) {
-    if (String(decision.title || "").toLowerCase().includes(needle)) {
+    if (matches(decision.title)) {
       results.push({ type: "Decision", title: decision.title, detail: decision.status === "decided" || decision.decidedAt ? "Decided" : "Open", target: "decisions" });
     }
   }
+  for (const category of state.budget?.categories || []) {
+    for (const line of category.lines || []) if (matches(line.name, category.name)) results.push({ type: "Budget line", title: line.name, detail: `${category.name} · ${Number(line.planned || 0).toFixed(2)} planned`, target: "budget" });
+  }
+  for (const recipe of state.meals?.recipes || []) {
+    if (matches(recipe.name, (recipe.ingredients || []).join(" "))) results.push({ type: "Recipe", title: recipe.name, detail: `${(recipe.ingredients || []).length} ingredients`, target: "screen:recipes" });
+  }
+  for (const iou of state.ious || []) {
+    if (matches(iou.person, iou.reason)) results.push({ type: "Shared expense", title: `${iou.person} · ${Number(iou.amount || 0).toFixed(2)}`, detail: `${iou.reason || "No reason"}${iou.settled ? " · settled" : ""}`, target: "screen:sharedExpenses" });
+  }
+  for (const event of state.calendar?.events || []) {
+    if (matches(event.title, event.location)) results.push({ type: "Calendar", title: event.title, detail: `${event.date || "Recurring"} · ${event.type || "event"}`, target: "calendar" });
+  }
+  const worth = state.goals?.netWorth;
+  for (const asset of worth?.assets || []) if (matches(asset.name)) results.push({ type: "Asset", title: asset.name, detail: Number(asset.value || 0).toFixed(2), target: "screen:wealth" });
+  for (const debt of worth?.liabilities || []) if (matches(debt.name)) results.push({ type: "Debt", title: debt.name, detail: Number(debt.value || 0).toFixed(2), target: "screen:wealth" });
   return results.slice(0, SEARCH_MAX_RESULTS);
 }
 
