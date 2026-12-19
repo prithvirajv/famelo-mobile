@@ -59,7 +59,7 @@ import type { HomeBriefing } from "./src/homeLogic";
 import { householdSizeInfo, linkedStatusText, linkNeedsAutoSync, selectNewLinkedTransactions, rememberLinkedImportedIds, knownLinkedIds, reconcileMappedBalances, mergeBrokeragePositions, applyBalanceToHoldingsGroup, matchDebtToBankBalance, simplefinSummary, newAccountsNotice, isNewRemoteAccount, waitingBanner, historyImportFits, isRealDateKey, historyGapDialogText, historyGapMonths, addHistoryGapNotices, updateAccountsSyncedFrom, markAccountsSynced, bankSyncFacts, bankSyncProblems } from "./src/linkedAccountsLogic";
 import type { LinkedLink, LinkedMapping, LinkedOverview, RemoteAccount } from "./src/linkedAccountsLogic";
 import { foundRepayments, applyPayback, statementGaps, monthRunsLabel, stuckPendingAccounts, bankSyncOkText, householdSizeBreakdown } from "./src/paybackLogic";
-import { saveRecipe, deleteRecipe, validateRecipe, recipesFilteredSorted, plannedRecipeIds, planMealSlot, clearMealSlot, mealInSlot, mealNutritionTotals, groceryListByAisle } from "./src/mealsLogic";
+import { recipesMissingNutrition, saveRecipe, deleteRecipe, validateRecipe, recipesFilteredSorted, plannedRecipeIds, planMealSlot, clearMealSlot, mealInSlot, mealNutritionTotals, groceryListByAisle } from "./src/mealsLogic";
 import type { RecipeFilter, RecipeSort } from "./src/mealsLogic";
 import { sortDecisions, createDecision, updateDecision, addDecisionItem, editDecisionItem, removeDecisionItem, moveDecisionItem, markDecided, reopenDecision, canAttachToDecision, addDecisionAttachment, removeDecisionAttachment, attachmentDocumentIds } from "./src/decisionsLogic";
 import type { DecisionListKey } from "./src/decisionsLogic";
@@ -76,6 +76,8 @@ import { monthEndWindow, monthEndSummary } from "./src/monthEndLogic";
 import { NOTIFICATION_ALERTS, notificationChannelsFor, notificationsSummary, setAlertChannel, toggleAlert } from "./src/notificationsLogic";
 import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, billSuggestions, billDrift, yearlyAhead, expiringDocuments, expiryWhen } from "./src/outlookLogic";
+import { homeSinceItems } from "./src/sinceLogic";
+import { classifySaveFailure, WAITING_TO_SAVE_MESSAGE, retryDelayMs } from "./src/saveRetryLogic";
 import { taxTagSummary, taxSheetRows, csvText, taxTagSuggestions, taxSummaryHtml, taxPrintDocument, taxTagComparison, taxMergeTags, restoreMergedTags, taxAutoReviewRows, taxAutoUndo, taxReadiness } from "./src/taxSheetLogic";
 import * as LocalAuthentication from "expo-local-authentication";
 import { shouldLockOnReturn, shouldCoverScreen, lockUnavailableReason, parseAppLockSetting, APP_LOCK_STORAGE_KEY } from "./src/appLockLogic";
@@ -226,6 +228,11 @@ function AppContent() {
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   savingRef.current = saving;
+  // A save that could not reach the server is kept here and sent again (see src/saveRetryLogic.ts); the badge says it is waiting.
+  const pendingStateRef = useRef<HouseholdState | null>(null);
+  const [waitingToSave, setWaitingToSave] = useState(false);
+  const [retryTick, setRetryTick] = useState(0);
+  const retryAttemptRef = useRef(0);
   const [error, setError] = useState("");
 
   const loadWorkspace = useCallback(async () => {
@@ -261,7 +268,7 @@ function AppContent() {
       if (nextState !== "active") return;
       void refreshWaitingNotice();
       // New bank transactions are applied on the server overnight: pick them up when the app comes back to the front, unless a save is under way.
-      void api.stateChanged().then((changed) => { if (changed && !savingRef.current) void loadWorkspace(); }).catch(() => undefined);
+      void api.stateChanged().then((changed) => { if (changed && !savingRef.current && !pendingStateRef.current) void loadWorkspace(); }).catch(() => undefined);
     });
     return () => subscription.remove();
   }, [user?.id, refreshWaitingNotice, loadWorkspace]);
@@ -294,8 +301,9 @@ function AppContent() {
     const next = withGoalAutoContributions(repairChoreCompletion(ensureRecurringBudgetBills(withBills, localDateKey().slice(0, 7))), localDateKey());
     setState(next);
     setSaving(true);
-    try { await api.saveState(next); }
+    try { await api.saveState(next); pendingStateRef.current = null; setWaitingToSave(false); retryAttemptRef.current = 0; }
     catch (cause) {
+      if (classifySaveFailure(cause) === "offline") { pendingStateRef.current = next; setWaitingToSave(true); return; }
       const message = cause instanceof Error ? cause.message : "Changes could not be saved";
       // Someone else (another device, or the overnight bank sync) wrote first: show their version rather than keep a stale copy, then say so.
       if (cause instanceof ApiError && cause.status === 409) { await loadWorkspace(); }
@@ -303,6 +311,32 @@ function AppContent() {
     }
     finally { setSaving(false); }
   }, [loadWorkspace]);
+
+  // Sends the kept change again: on a timer while it waits, and when the app comes back to the front.
+  const flushPending = useCallback(async () => {
+    const pending = pendingStateRef.current;
+    if (!pending || savingRef.current) return;
+    setSaving(true);
+    try {
+      await api.saveState(pending);
+      if (pendingStateRef.current === pending) { pendingStateRef.current = null; setWaitingToSave(false); retryAttemptRef.current = 0; }
+    } catch (cause) {
+      if (classifySaveFailure(cause) === "server") {
+        pendingStateRef.current = null; setWaitingToSave(false);
+        if (cause instanceof ApiError && cause.status === 409) await loadWorkspace();
+        setError(cause instanceof Error ? cause.message : "Changes could not be saved");
+      } else retryAttemptRef.current += 1;
+    } finally { setSaving(false); }
+  }, [loadWorkspace]);
+  useEffect(() => {
+    if (!waitingToSave) return;
+    const timer = setTimeout(() => { void flushPending().finally(() => setRetryTick((tick) => tick + 1)); }, retryDelayMs(retryAttemptRef.current));
+    return () => clearTimeout(timer);
+  }, [waitingToSave, retryTick, flushPending]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (nextState) => { if (nextState === "active") void flushPending(); });
+    return () => subscription.remove();
+  }, [flushPending]);
 
   const saveJournal = useCallback(async (journal: PrivateData["journal"]) => {
     setPrivateData((prev) => prev ? { ...prev, journal } : prev);
@@ -382,6 +416,7 @@ function AppContent() {
         <Pressable accessibilityRole="button" accessibilityLabel="Search" hitSlop={10} style={styles.headerIcon} onPress={() => setSearchOpen(true)}><Ionicons name="search" size={22} color={colors.text} /></Pressable>
       </View>
     </View>
+    {waitingToSave ? <View accessibilityRole="alert" style={styles.notice}><Text style={styles.noticeText}>{WAITING_TO_SAVE_MESSAGE}</Text></View> : null}
     {error ? <Pressable style={styles.error} onPress={() => setError("")}><Text style={styles.errorText}>{error}</Text></Pressable> : null}
     {waitingNotice && subScreen !== "wealth" ? <Pressable style={styles.notice} onPress={() => { setSubScreen("wealth"); setWaitingNotice(""); }}><Text style={styles.noticeText}>{waitingNotice}</Text></Pressable> : null}
     {undoBar ? <View style={styles.undoBar}>
@@ -431,7 +466,7 @@ function Recipes({ state, onSave, onBack }: { state: HouseholdState; onSave: (ne
   const recipes = state.meals.recipes;
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState({ name: "", ingredients: "", calories: "400", protein: "20" });
+  const [form, setForm] = useState({ name: "", ingredients: "", calories: "", protein: "" });
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<RecipeFilter>("all");
   const [sortBy, setSortBy] = useState<RecipeSort>("name");
@@ -442,7 +477,7 @@ function Recipes({ state, onSave, onBack }: { state: HouseholdState; onSave: (ne
 
   const openForm = (recipe?: Recipe) => {
     setEditingId(recipe?.id || null);
-    setForm(recipe ? { name: recipe.name, ingredients: recipe.ingredients.join(", "), calories: String(recipe.calories), protein: String(recipe.protein) } : { name: "", ingredients: "", calories: "400", protein: "20" });
+    setForm(recipe ? { name: recipe.name, ingredients: recipe.ingredients.join(", "), calories: recipe.calories || recipe.protein ? String(recipe.calories || 0) : "", protein: recipe.calories || recipe.protein ? String(recipe.protein || 0) : "" } : { name: "", ingredients: "", calories: "", protein: "" });
     setFormOpen(true);
   };
   const closeForm = () => { setFormOpen(false); setEditingId(null); };
@@ -497,7 +532,7 @@ function Recipes({ state, onSave, onBack }: { state: HouseholdState; onSave: (ne
         <View style={styles.iouPersonHead}>
           <View style={styles.rowCopy}>
             <Text style={styles.cardTitle}>{recipe.name}{planned.has(recipe.id) ? "  (planned this week)" : ""}</Text>
-            <Text style={styles.rowDetail}>{recipe.calories} cal · {recipe.protein}g protein</Text>
+            {recipe.calories || recipe.protein ? <Text style={styles.rowDetail}>{recipe.calories} cal · {recipe.protein}g protein</Text> : <Text style={[styles.rowDetail, { color: colors.coral, fontWeight: "700" }]}>⚠ Add calories and protein (Edit)</Text>}
             <Text style={styles.muted}>{recipe.ingredients.slice(0, 6).join(", ")}{recipe.ingredients.length > 6 ? ` +${recipe.ingredients.length - 6}` : ""}</Text>
           </View>
           <Pressable accessibilityLabel={`Edit ${recipe.name}`} hitSlop={8} onPress={() => openForm(recipe)}><Ionicons name="create-outline" size={20} color={colors.text} /></Pressable>
@@ -1065,6 +1100,17 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
   const review = aiReviewRows(state.transactions, today);
   const reviewRows = [...review.uncategorized, ...review.picks];
   const reviewLines = allBudgetLines(state);
+  // "Since you last looked": what arrived after the day of the last "Got it" (the first visit only sets the starting day).
+  const [sinceSeen, setSinceSeen] = useState<string | null>(null);
+  useEffect(() => {
+    void AsyncStorage.getItem(HOME_SEEN_KEY).then((raw) => {
+      if (raw) setSinceSeen(raw);
+      else { setSinceSeen(""); void AsyncStorage.setItem(HOME_SEEN_KEY, today).catch(() => undefined); }
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const sinceItems = sinceSeen ? homeSinceItems(state.transactions, state.ious, sinceSeen, today, (value) => exactMoney(value, state.household.currency)) : [];
+  const sinceGotIt = () => { setSinceSeen(today); void AsyncStorage.setItem(HOME_SEEN_KEY, today).catch(() => undefined); };
   // "Tagged for you": charges FamilyLoop tagged for the Tax sheet by itself (web, receipts, overnight sync) that nobody has answered yet.
   const taxReview = taxAutoReviewRows(state.transactions, today);
   const taxConfirm = (indexes: number[]) => {
@@ -1273,6 +1319,15 @@ function Home({ state, user, privateData, onSave, onSavePlans, onGoTab, onOpenPa
         <Pressable style={styles.secondarySmall} onPress={() => onGoTab("budget")}><Text style={styles.secondaryButtonText}>Open the budget</Text></Pressable>
         <Pressable style={styles.secondarySmall} onPress={() => void onSave({ ...state, goals: { ...(state.goals || {}), monthEndSeen: [...(state.goals?.monthEndSeen || []), monthEnd.monthKey].slice(-24) } })}><Text style={styles.secondaryButtonText}>Got it</Text></Pressable>
       </View>
+    </Card> : null}
+    {sinceItems.length ? <Card>
+      <View style={styles.iouPersonHead}>
+        <View style={{ flex: 1 }}><Text style={styles.label}>SINCE {shortDay(sinceSeen as string).toUpperCase()}</Text><Text style={styles.cardTitle}>Since you last looked</Text></View>
+        <Pressable accessibilityRole="button" accessibilityLabel="Got it, hide what was new" style={styles.secondarySmall} onPress={sinceGotIt}><Text style={styles.secondaryButtonText}>Got it</Text></Pressable>
+      </View>
+      {sinceItems.map((item) => item.kind === "bank"
+        ? <Pressable key={item.kind} accessibilityRole="button" accessibilityLabel={`${item.text}, open Budget`} style={styles.row} onPress={() => onGoTab("budget")}><Text style={styles.rowTitle}>{item.icon} {item.text} ›</Text></Pressable>
+        : <View key={item.kind} style={styles.row}><Text style={styles.rowTitle}>{item.icon} {item.text}</Text></View>)}
     </Card> : null}
     {reviewRows.length ? <Card>
       <View style={styles.iouPersonHead}>
@@ -1537,6 +1592,10 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
   const [folded, setFolded] = useState<string[]>([]);
   useEffect(() => { void AsyncStorage.getItem(BUDGET_FOLD_KEY).then((raw) => { try { const list = JSON.parse(raw || "[]"); if (Array.isArray(list)) setFolded(list); } catch { /* keep none folded */ } }); }, []);
   const setFoldedSaved = (next: string[]) => { setFolded(next); void AsyncStorage.setItem(BUDGET_FOLD_KEY, JSON.stringify(next)).then(() => requestUiPrefsPush()).catch(() => undefined); };
+  const [activeOnly, setActiveOnly] = useState(false);
+  useEffect(() => { void AsyncStorage.getItem(BUDGET_ACTIVE_ONLY_KEY).then((raw) => setActiveOnly(raw === "1")); }, []);
+  const setActiveOnlySaved = (next: boolean) => { setActiveOnly(next); void AsyncStorage.setItem(BUDGET_ACTIVE_ONLY_KEY, next ? "1" : "0").then(() => requestUiPrefsPush()).catch(() => undefined); };
+  const activeLines = (lines: BudgetLine[]) => lines.filter((line) => !activeOnly || Number(line.planned) > 0 || spentByLineInMonth(state.transactions, line.id, state.budget.month) > 0);
   const toggleFold = (name: string) => setFoldedSaved(folded.includes(name) ? folded.filter((item) => item !== name) : [...folded, name]);
 
   const [editingTxIndex, setEditingTxIndex] = useState<number | null>(null);
@@ -1805,14 +1864,21 @@ function Budget({ state, members, onSave, onOpenPaychecks }: { state: HouseholdS
     {state.budget.categories.length > 1 ? <View style={styles.choiceRow}>
       <Pressable accessibilityLabel="Collapse all categories" style={styles.secondarySmall} onPress={() => setFoldedSaved(state.budget.categories.map((category) => category.name))}><Text style={styles.secondaryButtonText}>Collapse all categories</Text></Pressable>
       <Pressable accessibilityLabel="Expand all categories" style={styles.secondarySmall} onPress={() => setFoldedSaved([])}><Text style={styles.secondaryButtonText}>Expand all</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityState={{ selected: activeOnly }} accessibilityLabel="Only lines with activity" style={[styles.secondarySmall, activeOnly && styles.choiceActive]} onPress={() => setActiveOnlySaved(!activeOnly)}><Text style={styles.secondaryButtonText}>{activeOnly ? "✓ " : ""}Only lines with activity</Text></Pressable>
     </View> : null}
-    {filterCategoriesByOwner(state.budget.categories, memberFilter).map((category) => { const categoryIndex = state.budget.categories.findIndex((item) => item.name === category.name); return <Card key={category.name}>
+    {filterCategoriesByOwner(state.budget.categories, memberFilter).map((category) => { if (activeOnly && category.lines.length && !activeLines(category.lines).length) return null; const categoryIndex = state.budget.categories.findIndex((item) => item.name === category.name); return <Card key={category.name}>
       <View style={styles.categoryHeader}>
         <View style={[styles.dot, { backgroundColor: category.color }]} /><Text style={[styles.cardTitle, { flex: 1 }]}>{category.name}</Text>
         <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded.includes(category.name) }} accessibilityLabel={`${folded.includes(category.name) ? "Show" : "Hide"} the subcategories of ${category.name}`} hitSlop={8} onPress={() => toggleFold(category.name)}><Ionicons name={folded.includes(category.name) ? "chevron-forward" : "chevron-down"} size={20} color={colors.muted} /></Pressable>
         <Pressable onPress={() => requestDelete(`Remove ${category.name}?`, category.lines.map((line) => line.id), categoryIndex)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
       </View>
-      {folded.includes(category.name) ? <Text style={styles.rowDetail}>{category.lines.length} subcategor{category.lines.length === 1 ? "y" : "ies"} · {money(category.lines.reduce((sum, line) => sum + Number(line.planned || 0), 0), currency)} planned · tap the arrow to show</Text> : <>{category.lines.map((line) => {
+      {folded.includes(category.name) ? <View><Text style={styles.rowDetail}>{category.lines.length} subcategor{category.lines.length === 1 ? "y" : "ies"} · {money(category.lines.reduce((sum, line) => sum + Number(line.planned || 0), 0), currency)} planned · tap the arrow to show</Text>{(() => {
+        const shownLines = activeLines(category.lines);
+        const planned = shownLines.reduce((sum, line) => sum + Number(line.planned || 0), 0);
+        const spent = shownLines.reduce((sum, line) => sum + spentByLineInMonth(state.transactions, line.id, state.budget.month), 0);
+        const pct = planned > 0 ? Math.min(100, Math.round((spent / planned) * 100)) : spent > 0 ? 100 : 0;
+        return <View accessibilityRole="progressbar" accessibilityLabel={`${money(spent, currency)} of ${money(planned, currency)} planned spent`} style={{ height: 5, borderRadius: 3, backgroundColor: "#00000018", overflow: "hidden", marginTop: 6 }}><View style={{ width: `${pct}%`, height: 5, backgroundColor: spent > planned + 0.005 && planned > 0 ? colors.coral : colors.green }} /></View>;
+      })()}</View> : <>{activeLines(category.lines).map((line) => {
         const spent = spentByLineInMonth(state.transactions, line.id, state.budget.month);
         const recurring = line.recurringBill?.enabled ? recurringBudgetSetAside(line.recurringBill, state.budget.month) : null;
         const baseDetail = recurring
@@ -2372,6 +2438,7 @@ function Meals({ state, onSave, onOpenRecipes }: { state: HouseholdState; onSave
       <Text style={styles.rowDetail}>Daily calories: {nutrition.calories}{goals ? ` of ${goals.calories}` : ""} kcal</Text>
       <Text style={styles.rowDetail}>Daily protein: {nutrition.protein}{goals ? ` of ${goals.protein}` : ""} g</Text>
     </> : <Text style={styles.muted}>Nothing planned to measure yet.</Text>}
+    {(() => { const missing = recipesMissingNutrition(state.meals.recipes, current); return missing.length ? <Text accessibilityRole="alert" style={[styles.rowDetail, { color: colors.coral, fontWeight: "700" }]}>⚠ {missing.length === 1 ? "1 planned meal has" : `${missing.length} planned meals have`} no calories or protein, so these totals are low: {missing.map((recipe) => recipe.name).join(", ")}. Add them in Recipes.</Text> : null; })()}
   </Card>
   <Card>
     <Text style={styles.cardTitle}>Grocery list</Text>
@@ -4408,13 +4475,15 @@ function FriendListRow({ friend, onEmailChange }: { friend: Friend; onEmailChang
 // A card whose body can be hidden, so long screens stay short. The choice is kept on this phone (web: the Hide/Show button on long pages).
 const CARD_COLLAPSE_KEY = "famelo-card-collapse";
 const BUDGET_FOLD_KEY = "famelo-budget-folded";
+const BUDGET_ACTIVE_ONLY_KEY = "famelo-budget-active-only"; // "1" hides subcategories with nothing planned and nothing spent (web: familyloop.budgetActiveOnly)
+const HOME_SEEN_KEY = "famelo-home-seen-through"; // the day of the last "Got it" on Home's Since you last looked card (kept on this phone only: it is not in the synced prefs)
 const NOTES_FOLD_KEY = "famelo-notes-folded"; // note ids folded to their title (same list the web keeps in familyloop.notesFolded)
 // Simple view (web: the Simple view button): only the main card of a screen starts open. Kept with the other layout choices.
 const PAGE_MODE_KEY = "famelo-page-mode";
 const SIMPLE_MAIN_CARDS = new Set(["budget.flow"]);
 // Folded cards, folded budget categories and Simple/Full are saved with the account (private data, plans.uiPrefs, the same keys the website uses), so the website and
 // the phone open the same way. requestUiPrefsPush is set by the App (it knows the plans); pullUiPrefs copies the saved ones onto this phone at sign-in.
-const UI_PREF_STORAGE: Record<string, string> = { cardCollapse: CARD_COLLAPSE_KEY, budgetFolded: BUDGET_FOLD_KEY, pageMode: PAGE_MODE_KEY, notesFolded: NOTES_FOLD_KEY };
+const UI_PREF_STORAGE: Record<string, string> = { cardCollapse: CARD_COLLAPSE_KEY, budgetFolded: BUDGET_FOLD_KEY, pageMode: PAGE_MODE_KEY, notesFolded: NOTES_FOLD_KEY, budgetActiveOnly: BUDGET_ACTIVE_ONLY_KEY };
 let uiPrefsPush: (() => void) | null = null;
 function requestUiPrefsPush() { if (uiPrefsPush) uiPrefsPush(); }
 async function pullUiPrefs(saved: Record<string, string> | undefined): Promise<void> {

@@ -86,3 +86,19 @@ test("grocery list groups by keyword aisle in a fixed order and counts how many 
   assert.deepEqual(groups.map((group) => group.aisle), ["Produce", "Dairy", "Pantry", "Other"]);
   assert.deepEqual(groups[0].items, [{ ingredient: "onion", count: 3 }]);
 });
+
+test("a recipe needs its calories and protein (no pre-filled guess); 0 is fine when typed", () => {
+  const recipes = [recipe()];
+  assert.match(validateRecipe(recipes, { name: "New", ingredients: "a", calories: "", protein: "10" }, null), /calories and the protein/);
+  assert.match(validateRecipe(recipes, { name: "New", ingredients: "a", calories: "300", protein: " " }, null), /calories and the protein/);
+  assert.match(validateRecipe(recipes, { name: "New", ingredients: "a", calories: "abc", protein: "5" }, null), /calories and the protein/);
+  assert.equal(validateRecipe(recipes, { name: "New", ingredients: "a", calories: "0", protein: "0" }, null), null);
+  assert.equal(validateRecipe(recipes, { name: "New", ingredients: "a", calories: "450", protein: "25" }, null), null);
+});
+
+test("planned recipes with no calories and protein are listed once, so the week's totals can be flagged as low", async () => {
+  const { recipesMissingNutrition } = await import("../src/mealsLogic.ts");
+  const recipes = [{ ...recipe(), id: "a", name: "A", calories: 0, protein: 0 }, { ...recipe(), id: "b", name: "B", calories: 300, protein: 0 }, { ...recipe(), id: "c", name: "C", calories: 0, protein: 0 }];
+  const plan = [{ recipeId: "a" }, { recipeId: "a" }, { recipeId: "b" }, { recipeId: "gone" }];
+  assert.deepEqual(recipesMissingNutrition(recipes, plan).map((r) => r.id), ["a"]);
+});

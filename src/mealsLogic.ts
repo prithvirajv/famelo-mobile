@@ -16,7 +16,23 @@ export function validateRecipe(recipes: Recipe[], input: RecipeInput, editingId:
   if (!name) return "Enter a recipe name.";
   if (!parseIngredients(input.ingredients).length) return "Add at least one ingredient, separated by commas.";
   if (recipes.some((recipe) => recipe.id !== editingId && recipe.name.toLowerCase() === name.toLowerCase())) return "A recipe with that name already exists.";
+  // The numbers feed the week's Nutrition totals, so they are asked for rather than pre-filled with a guess.
+  const blank = (value: unknown) => String(value ?? "").trim() === "" || !Number.isFinite(Number(value)) || Number(value) < 0;
+  if (blank(input.calories) || blank(input.protein)) return "Add the calories and the protein (grams) for one serving. Enter 0 only if it really has none.";
   return null;
+}
+
+// Planned recipes with no calories and no protein: they count as zero in the week's totals, so the totals come out low until the numbers are added.
+export function recipesMissingNutrition(recipes: Recipe[], plannedWeek: PlannedMeal[]): Recipe[] {
+  const seen = new Set<string>();
+  const out: Recipe[] = [];
+  for (const meal of plannedWeek) {
+    const recipe = recipes.find((item) => item.id === meal.recipeId);
+    if (!recipe || seen.has(recipe.id) || Number(recipe.calories || 0) || Number(recipe.protein || 0)) continue;
+    seen.add(recipe.id);
+    out.push(recipe);
+  }
+  return out;
 }
 
 // Adds a recipe, or (editingId set) updates it and renames any planned meal that uses it, like web.
