@@ -65,7 +65,7 @@ import { sortDecisions, createDecision, updateDecision, addDecisionItem, editDec
 import type { DecisionListKey } from "./src/decisionsLogic";
 import { autoContributeChoice, setAutoContributeMode, setAutoContributePercent, withGoalAutoContributions, validateGoalFields, editGoalFields } from "./src/goalsLogic";
 import type { AutoContributeChoice } from "./src/goalsLogic";
-import { visibleNotes, allLabels, toggleLabel, setNoteReminder, setNoteBill, trashNote, restoreNote, purgeExpiredTrash, duplicateNote, editChecklistText, deleteChecklistItem, toggleIndent, moveChecklistItem as moveNoteItem, bucketChecklistItems, toggleBuyingList, untickAll, hasTickedItems, noteToPlainText } from "./src/notesLogic";
+import { visibleNotes, allLabels, toggleLabel, setNoteReminder, setNoteBill, trashNote, restoreNote, purgeExpiredTrash, duplicateNote, editChecklistText, deleteChecklistItem, toggleIndent, moveChecklistItem as moveNoteItem, bucketChecklistItems, toggleBuyingList, untickAll, hasTickedItems, noteToPlainText, noteFoldSummary } from "./src/notesLogic";
 import type { NotesView } from "./src/notesLogic";
 import { analyzePrices } from "./src/priceLogic";
 import type { PriceGroup } from "./src/priceLogic";
@@ -76,7 +76,7 @@ import { monthEndWindow, monthEndSummary } from "./src/monthEndLogic";
 import { NOTIFICATION_ALERTS, notificationChannelsFor, notificationsSummary, setAlertChannel, toggleAlert } from "./src/notificationsLogic";
 import { subscriptionReminderSet, buildSubscriptionReminder } from "./src/calendarLogic";
 import { CASH_OUTLOOK_DAYS, cashOutlookData, cashOutlookSettings, cashWarning, cardDueData, cardReminders, emergencyFund, repeatingCharges, oddCharges, billSuggestions, billDrift, yearlyAhead, expiringDocuments, expiryWhen } from "./src/outlookLogic";
-import { taxTagSummary, taxSheetRows, csvText, taxTagSuggestions, taxSummaryHtml, taxPrintDocument, taxTagComparison, taxMergeTags, restoreMergedTags, taxAutoReviewRows, taxAutoUndo } from "./src/taxSheetLogic";
+import { taxTagSummary, taxSheetRows, csvText, taxTagSuggestions, taxSummaryHtml, taxPrintDocument, taxTagComparison, taxMergeTags, restoreMergedTags, taxAutoReviewRows, taxAutoUndo, taxReadiness } from "./src/taxSheetLogic";
 import * as LocalAuthentication from "expo-local-authentication";
 import { shouldLockOnReturn, shouldCoverScreen, lockUnavailableReason, parseAppLockSetting, APP_LOCK_STORAGE_KEY } from "./src/appLockLogic";
 import * as Print from "expo-print";
@@ -2495,6 +2495,9 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
   const [reminderDate, setReminderDate] = useState(""); const [reminderTime, setReminderTime] = useState("09:00");
   const [completedOpen, setCompletedOpen] = useState<Record<string, boolean>>({});
   const [shareNoteId, setShareNoteId] = useState<string | null>(null);
+  const [foldedNotes, setFoldedNotes] = useState<string[]>([]);
+  useEffect(() => { void AsyncStorage.getItem(NOTES_FOLD_KEY).then((raw) => { try { const list = JSON.parse(raw || "[]"); if (Array.isArray(list)) setFoldedNotes(list.filter((id): id is string => typeof id === "string")); } catch { /* keep none folded */ } }); }, []);
+  const setFoldedNotesSaved = (next: string[]) => { const kept = [...new Set(next)].slice(-400); setFoldedNotes(kept); void AsyncStorage.setItem(NOTES_FOLD_KEY, JSON.stringify(kept)).then(() => requestUiPrefsPush()).catch(() => undefined); };
 
   // A note's photos are Documents rows linked to it via noteId (web does the same), so they come from
   // the Documents API; each ready image needs its own short-lived signed URL to display.
@@ -2641,8 +2644,11 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
           {showBoxes ? <Ionicons name={item.done ? "checkbox" : "square-outline"} size={24} color={item.done ? colors.green : colors.muted} /> : <Text style={styles.checkText}>•</Text>}
           <Text style={[styles.checkText, item.done && showBoxes && styles.done]}>{item.text}</Text>
         </Pressable>;
+    const folded = !inTrash && foldedNotes.includes(note.id);
+    const foldSummary = noteFoldSummary(note);
     return <View key={note.id} style={[styles.note, { backgroundColor: noteBackground(note.color) }]}>
       <View style={styles.noteHeader}>
+        {inTrash ? null : <Pressable accessibilityRole="button" accessibilityState={{ expanded: !folded }} accessibilityLabel={folded ? `Show ${note.title || "this note"}` : `Fold ${note.title || "this note"} to its title`} hitSlop={8} onPress={() => setFoldedNotesSaved(folded ? foldedNotes.filter((id) => id !== note.id) : [...foldedNotes, note.id])}><Text style={styles.noteTitle}>{folded ? "▸" : "▾"}</Text></Pressable>}
         <Pressable style={styles.rowCopy} onPress={() => (inTrash ? undefined : startEdit(note))}><Text style={styles.noteTitle}>{note.title || "Untitled note"}</Text></Pressable>
         {inTrash ? null : <>
           <Pressable disabled={uploadingNoteId === note.id} onPress={() => void addPhoto(note)} accessibilityLabel="Add a photo to this note">{uploadingNoteId === note.id ? <ActivityIndicator size="small" color={colors.green} /> : <Ionicons name="camera-outline" size={18} color={colors.muted} />}</Pressable>
@@ -2652,6 +2658,8 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
           <Pressable onPress={() => deleteNote(note)}><Ionicons name="trash-outline" size={18} color={colors.coral} /></Pressable>
         </>}
       </View>
+      {folded ? <Text style={styles.rowDetail}>{foldSummary}</Text> : null}
+      {folded ? null : <>
       {(note.labels || []).length || note.reminder || linkedBill || (note.buyingList && showBoxes) ? <View style={styles.choiceRow}>
         {note.buyingList && showBoxes ? <Text style={styles.tagChipText}>🛒 Buying list</Text> : null}
         {(note.labels || []).map((label) => <Text key={label} style={styles.tagChipText}>#{label}</Text>)}
@@ -2706,6 +2714,7 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
         </View>
         {shareNoteId === note.id ? <NoteSharePanel note={note} /> : null}
       </View> : null}
+      </>}
     </View>;
   };
 
@@ -2722,6 +2731,10 @@ function Notes({ state, onSave }: { state: HouseholdState; onSave: (next: Househ
       {labels.map((label) => <Pressable key={label} style={[styles.choice, view === "label" && activeLabel === label && styles.choiceActive]} onPress={() => { setView("label"); setActiveLabel(label); }}><Text style={[styles.choiceText, view === "label" && activeLabel === label && styles.choiceTextActive]}>#{label}</Text></Pressable>)}
     </ScrollView>
     {view === "trash" ? <Text style={styles.muted}>Notes in the trash are deleted for good after 7 days.</Text> : null}
+    {view !== "trash" && shownNotes.length > 1 ? <View style={styles.choiceRow}>
+      <Pressable accessibilityRole="button" accessibilityLabel="Fold all notes to their titles" style={styles.choice} onPress={() => setFoldedNotesSaved([...foldedNotes, ...shownNotes.map((note) => note.id)])}><Text style={styles.choiceText}>Fold all notes</Text></Pressable>
+      <Pressable accessibilityRole="button" accessibilityLabel="Unfold all notes" style={styles.choice} onPress={() => setFoldedNotesSaved(foldedNotes.filter((id) => !shownNotes.some((note) => note.id === id)))}><Text style={styles.choiceText}>Unfold all</Text></Pressable>
+    </View> : null}
     {shownNotes.map(renderNote)}
     {view === "notes" && !query.trim() ? <SharedWithMe /> : null}
     {shownNotes.length ? null : <Text style={styles.muted}>{query.trim() ? "No notes match your search." : view === "trash" ? "Trash is empty." : view === "archive" ? "Nothing archived." : view === "reminders" ? "No notes with a reminder." : "No notes here yet."}</Text>}
@@ -4395,12 +4408,13 @@ function FriendListRow({ friend, onEmailChange }: { friend: Friend; onEmailChang
 // A card whose body can be hidden, so long screens stay short. The choice is kept on this phone (web: the Hide/Show button on long pages).
 const CARD_COLLAPSE_KEY = "famelo-card-collapse";
 const BUDGET_FOLD_KEY = "famelo-budget-folded";
+const NOTES_FOLD_KEY = "famelo-notes-folded"; // note ids folded to their title (same list the web keeps in familyloop.notesFolded)
 // Simple view (web: the Simple view button): only the main card of a screen starts open. Kept with the other layout choices.
 const PAGE_MODE_KEY = "famelo-page-mode";
 const SIMPLE_MAIN_CARDS = new Set(["budget.flow"]);
 // Folded cards, folded budget categories and Simple/Full are saved with the account (private data, plans.uiPrefs, the same keys the website uses), so the website and
 // the phone open the same way. requestUiPrefsPush is set by the App (it knows the plans); pullUiPrefs copies the saved ones onto this phone at sign-in.
-const UI_PREF_STORAGE: Record<string, string> = { cardCollapse: CARD_COLLAPSE_KEY, budgetFolded: BUDGET_FOLD_KEY, pageMode: PAGE_MODE_KEY };
+const UI_PREF_STORAGE: Record<string, string> = { cardCollapse: CARD_COLLAPSE_KEY, budgetFolded: BUDGET_FOLD_KEY, pageMode: PAGE_MODE_KEY, notesFolded: NOTES_FOLD_KEY };
 let uiPrefsPush: (() => void) | null = null;
 function requestUiPrefsPush() { if (uiPrefsPush) uiPrefsPush(); }
 async function pullUiPrefs(saved: Record<string, string> | undefined): Promise<void> {
@@ -4465,6 +4479,16 @@ function TaxSheetCard({ state, year, onSave }: { state: HouseholdState; year: nu
     void onSave({ ...state, goals: { ...(state.goals || {}), dismissedTaxTags: [...(state.goals?.dismissedTaxTags || []), key].slice(-300) } });
     offerUndo("Got it, that will not be suggested again.", (current) => ({ ...current, goals: { ...(current.goals || {}), dismissedTaxTags: (current.goals?.dismissedTaxTags || []).filter((item) => item !== key) } }));
   };
+  const readiness = taxReadiness(state.transactions, year, { dismissed: state.goals?.dismissedTaxTags || [] });
+  const readinessCard = !readiness.tagged ? null : readiness.ready
+    ? <View accessibilityRole="summary" style={{ marginTop: 12 }}><Text style={styles.label}>✓ LOOKS READY FOR YOUR PREPARER</Text><Text style={styles.muted}>Every tagged charge of $75 or more has a receipt, and nothing looks missing.</Text></View>
+    : <View accessibilityRole="summary" style={{ marginTop: 12 }}>
+      <Text style={styles.label}>BEFORE YOU HAND IT OVER</Text>
+      {readiness.items.map((item) => <View key={item.key}>
+        <Text style={styles.muted}>{item.label}</Text>
+        {item.rows.slice(0, 3).map((row) => <Row key={`${item.key}-${row.index}-${row.payee}`} title={row.payee || "(no payee)"} detail={`${exactMoney(row.amount, currency)} · ${row.tag}${row.date ? ` · ${row.date}` : ""}`} />)}
+      </View>)}
+    </View>;
   const suggestionList = suggestions.length ? <>
     <Text style={[styles.label, { marginTop: 12 }]}>LOOKS TAX-RELATED</Text>
     {suggestions.map((row) => <View key={row.key}>
@@ -4511,6 +4535,7 @@ function TaxSheetCard({ state, year, onSave }: { state: HouseholdState; year: nu
         <Pressable accessibilityLabel="Print or save the tax summary as a PDF" style={styles.secondarySmall} onPress={() => { setExportOpen(false); void printSummary(); }}><Text style={styles.secondaryButtonText}>Print summary / save PDF</Text></Pressable>
       </View> : null}
     </> : <Text style={styles.muted}>Tag transactions in Activity (for example charity, medical or work) and they are added up here by tag, ready to share as a spreadsheet for your tax preparer.</Text>}
+    {readinessCard}
     {suggestionList}
   </CollapsibleCard>;
 }

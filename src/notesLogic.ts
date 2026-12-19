@@ -166,3 +166,10 @@ export function noteToPlainText(note: Note): string {
   });
   return lines.join("\n");
 }
+
+// The one line a folded note shows under its title (same wording as the web): "2 open · 1 done" for a checklist, else the start of the text.
+export function noteFoldSummary(note: Note): string {
+  const { open, completed } = bucketChecklistItems(note.checklist || []);
+  if (note.showChecklist !== false && (open.length || completed.length)) return `${open.length} open · ${completed.length} done`;
+  return String(note.body || (note.checklist || [])[0]?.text || "Empty note").replace(/\s+/g, " ").slice(0, 80);
+}

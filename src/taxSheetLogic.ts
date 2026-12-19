@@ -3,7 +3,7 @@
 
 export const TAX_HEADER = ["Tag", "Date", "Payee", "Budget line", "Amount", "Note"];
 
-export type TaxRow = { date?: string; payee?: string; amount?: number; tags?: string[]; lineId?: string; memo?: string; note?: string; autoTax?: { tags: string[]; at: string; confirmed?: boolean } };
+export type TaxRow = { date?: string; payee?: string; amount?: number; tags?: string[]; lineId?: string; memo?: string; note?: string; autoTax?: { tags: string[]; at: string; confirmed?: boolean }; receiptIds?: string[] };
 export type TaxTag = { tag: string; count: number; total: number };
 
 export const taxTagOf = (tag: unknown): string => String(tag || "").trim().replace(/^#/, "").toLowerCase();
@@ -176,3 +176,38 @@ export const taxPrintDocument = (body: string) => `<!doctype html><html><head><m
   body{font:14px/1.5 -apple-system,Roboto,sans-serif;color:#111;margin:24px} h1{font-size:22px;margin:0 0 4px} h2{font-size:16px;margin:18px 0 6px} .meta{color:#555;margin:0 0 14px}
   table{border-collapse:collapse;width:100%;margin:6px 0 12px} th,td{border-bottom:1px solid #ddd;padding:4px 8px;text-align:right} th:first-child,td:first-child,th:nth-child(2),td:nth-child(2),th:nth-child(3),td:nth-child(3){text-align:left}
 </style></head><body>${body}</body></html>`;
+
+// "Before you hand it over" (port of lib/tax-sheet.js taxReadiness): the things worth fixing before the tax sheet goes to a preparer.
+export type TaxReadinessRow = { index: number; date: string; payee: string; amount: number; tag: string };
+export type TaxReadinessItem = { key: "noReceipt" | "charityProof" | "oneOff" | "untagged" | "unconfirmed"; count: number; label: string; rows: TaxReadinessRow[] };
+type IndexedRow = { row: TaxRow; index: number };
+export function taxReadiness(transactions: TaxRow[] | null | undefined, year: number | string, { dismissed = [], receiptMin = 75, charityMin = 250 }: { dismissed?: string[]; receiptMin?: number; charityMin?: number } = {}): { ready: boolean; tagged: number; items: TaxReadinessItem[] } {
+  const inYear: IndexedRow[] = [];
+  (transactions || []).forEach((row, index) => { if (row && String(row.date || "").startsWith(`${year}-`) && Number(row.amount) > 0) inYear.push({ row, index }); });
+  const entry = ({ row, index }: IndexedRow, tag: string): TaxReadinessRow => ({ index, date: row.date || "", payee: row.payee || "", amount: Number(row.amount) || 0, tag });
+  const tagsOf = (row: TaxRow) => (row.tags || []).map(taxTagOf).filter(Boolean);
+  const tagged = inYear.filter(({ row }) => tagsOf(row).length);
+  const items: TaxReadinessItem[] = [];
+  const s = (n: number) => (n === 1 ? "" : "s");
+  const noReceipt = tagged.filter(({ row }) => Number(row.amount) >= receiptMin && !(row.receiptIds || []).length).map((item) => entry(item, tagsOf(item.row)[0] as string));
+  if (noReceipt.length) items.push({ key: "noReceipt", count: noReceipt.length, label: `${noReceipt.length} tagged charge${s(noReceipt.length)} of $${receiptMin}+ with no receipt attached`, rows: noReceipt.sort((a, b) => b.amount - a.amount).slice(0, 5) });
+  const gifts = new Map<string, { total: number; rows: IndexedRow[] }>();
+  inYear.filter(({ row }) => tagsOf(row).includes("charity")).forEach((item) => {
+    const key = payeeKey(String(item.row.payee || "")) || String(item.row.payee || "").trim().toLowerCase();
+    const group = gifts.get(key) || { total: 0, rows: [] };
+    group.total += Number(item.row.amount) || 0;
+    group.rows.push(item);
+    gifts.set(key, group);
+  });
+  const proof = [...gifts.values()].filter((group) => group.total >= charityMin || group.rows.some(({ row }) => Number(row.amount) >= charityMin));
+  if (proof.length) items.push({ key: "charityProof", count: proof.length, label: `${proof.length} charity payee${s(proof.length)} over $${charityMin} for the year: ask for a written acknowledgement`, rows: proof.sort((a, b) => b.total - a.total).slice(0, 5).map((group) => ({ ...entry(group.rows[0] as IndexedRow, "charity"), amount: Math.round(group.total * 100) / 100 })) });
+  const counts = new Map<string, IndexedRow[]>();
+  tagged.forEach((item) => new Set(tagsOf(item.row)).forEach((tag) => { const list = counts.get(tag) || []; list.push(item); counts.set(tag, list); }));
+  const oneOff = [...counts.entries()].filter(([tag, list]) => list.length === 1 && !TAX_TAG_WORDS.includes(tag)).map(([tag, list]) => entry(list[0] as IndexedRow, tag));
+  if (oneOff.length) items.push({ key: "oneOff", count: oneOff.length, label: `${oneOff.length} tag${oneOff.length === 1 ? " is" : "s are"} used on a single charge (a typo, or worth merging)`, rows: oneOff.slice(0, 5) });
+  const untagged = taxTagSuggestions(transactions, year, dismissed);
+  if (untagged.length) items.push({ key: "untagged", count: untagged.length, label: `${untagged.length} payee${s(untagged.length)} look tax-related but are not tagged`, rows: untagged.slice(0, 5).map((group) => ({ index: group.indexes[0] as number, date: "", payee: group.payee, amount: group.total, tag: group.tag })) });
+  const unconfirmed = inYear.filter(({ row }) => row.autoTax && !row.autoTax.confirmed && (row.autoTax.tags || []).length);
+  if (unconfirmed.length) items.push({ key: "unconfirmed", count: unconfirmed.length, label: `${unconfirmed.length} charge${s(unconfirmed.length)} FamilyLoop tagged by itself that you have not checked`, rows: unconfirmed.slice(0, 5).map((item) => entry(item, (item.row.autoTax?.tags || [])[0] as string)) });
+  return { ready: tagged.length > 0 && !items.length, tagged: tagged.length, items };
+}
